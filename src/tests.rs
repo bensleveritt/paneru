@@ -6,6 +6,7 @@ mod display;
 mod harness;
 mod interaction;
 mod mocks;
+mod rpc_dispatch;
 mod state;
 mod tiling;
 

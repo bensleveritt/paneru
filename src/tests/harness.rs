@@ -125,6 +125,7 @@ pub(crate) fn setup_world() -> App {
     bevy_app
         .add_plugins(MinimalPlugins)
         .init_resource::<bevy::ecs::message::Messages<Event>>()
+        .init_resource::<bevy::ecs::message::Messages<bevy::app::AppExit>>()
         .insert_resource(PollForNotifications)
         .insert_resource(SkipReshuffle(false))
         .insert_resource(MissionControlActive(false))
@@ -135,6 +136,7 @@ pub(crate) fn setup_world() -> App {
         .add_plugins(ScrollEventsPlugin)
         .add_plugins(WorkspaceEventsPlugin)
         .add_plugins(LayoutEventsPlugin)
+        .insert_resource(crate::rpc::JsonRpcRouter::new())
         .add_plugins((register_triggers, register_systems, register_commands));
 
     bevy_app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(

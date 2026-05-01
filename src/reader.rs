@@ -10,6 +10,7 @@ use crate::config::parse_command;
 use crate::ecs::state::StateQueryKind;
 use crate::errors::Result;
 use crate::events::{Event, EventSender};
+use crate::rpc::transport_socket;
 
 /// `CommandReader` is responsible for sending and receiving commands via a Unix socket.
 /// It acts as an IPC mechanism for the `paneru` application, allowing external processes
@@ -93,91 +94,129 @@ impl CommandReader {
         });
     }
 
-    /// The main runner function for the `CommandReader` thread. It binds to a Unix socket,
-    /// listens for incoming connections, reads command size and data, and dispatches them as `Event::Command`.
-    /// This loop continues indefinitely until an unrecoverable error occurs.
+    /// Listens on the IPC socket and dispatches each incoming connection to either
+    /// the legacy argv handler or the new NDJSON JSON-RPC adapter, based on the
+    /// first byte of the connection's stream:
     ///
-    /// # Returns
+    /// - First byte `{` (0x7B): treat the connection as JSON-RPC.
+    /// - Anything else: treat as the legacy `paneru send-cmd` byte protocol.
     ///
-    /// `Ok(())` if the runner completes successfully (though it's typically a long-running loop),
-    /// otherwise `Err(Error)` if a binding or I/O error occurs.
+    /// The legacy protocol always begins with the low byte of a u32 LE size
+    /// header — virtually always small (`<=0x40`) in practice — so the
+    /// collision with ASCII `{` is benign. A legacy payload that happens to
+    /// declare a 0x7B (123) byte size simply ends up routed to the JSON-RPC
+    /// adapter, which fails to parse and closes the connection cleanly. See
+    /// `docs/RPC.md` for the documented policy.
     fn runner(&mut self) -> Result<()> {
         _ = fs::remove_file(CommandReader::SOCKET_PATH);
+        // Tighten umask so the socket file is created mode 0600. This is best
+        // effort; multi-user systems should not rely on it for isolation.
+        let _previous_umask = unsafe { libc::umask(0o077) };
         let listener = UnixListener::bind(CommandReader::SOCKET_PATH)?;
 
         for stream in listener.incoming() {
             let Ok(mut stream) = stream.inspect_err(|err| error!("reading stream {err}")) else {
                 continue;
             };
-            let mut buffer = [0u8; 4];
 
-            if !full_read(&mut stream, buffer.len(), &mut buffer) {
-                continue;
-            }
-            let size = u32::from_le_bytes(buffer) as usize;
-            let mut buffer = vec![0u8; size];
-
-            if !full_read(&mut stream, buffer.len(), &mut buffer) {
-                continue;
-            }
-            let argv = buffer
-                .split(|c| *c == 0)
-                .filter(|s| !s.is_empty())
-                .map(|s| String::from_utf8_lossy(s).to_string())
-                .collect::<Vec<_>>();
-            let argv_ref = argv.iter().map(String::as_str).collect::<Vec<_>>();
-
-            if let Some(kind) = parse_query_request(&argv_ref) {
-                let (tx, rx) = channel();
-                _ = self
-                    .events
-                    .send(Event::StateQuery {
-                        kind,
-                        respond_to: tx,
-                    })
-                    .inspect_err(|err| {
-                        error!("sending state query: {err}");
-                    });
-
-                match rx.recv_timeout(Duration::from_secs(2)) {
-                    Ok(response) => {
-                        _ = stream.write_all(response.as_bytes());
-                        _ = stream.write_all(b"\n");
-                    }
-                    Err(err) => error!("waiting for state query response: {err}"),
+            let mut probe = [0u8; 1];
+            match stream.read(&mut probe) {
+                Ok(0) => {
+                    debug!("rpc: empty connection, skipping");
+                    continue;
                 }
-                continue;
-            }
-
-            if is_subscribe_request(&argv_ref) {
-                match stream.try_clone() {
-                    Ok(clone) => {
-                        _ = self
-                            .events
-                            .send(Event::StateSubscribe {
-                                stream: Arc::new(Mutex::new(clone)),
-                            })
-                            .inspect_err(|err| {
-                                error!("registering state subscriber: {err}");
-                            });
-                    }
-                    Err(err) => error!("cloning subscriber stream: {err}"),
+                Ok(_) => {}
+                Err(err) => {
+                    error!("reading first byte: {err}");
+                    continue;
                 }
+            }
+
+            if probe[0] == b'{' {
+                let events = self.events.clone();
+                thread::spawn(move || {
+                    if let Err(err) = transport_socket::serve(stream, probe[0], &events) {
+                        debug!("rpc: connection ended with error: {err}");
+                    }
+                });
                 continue;
             }
 
-            if let Ok(command) =
-                parse_command(&argv_ref).inspect_err(|err| error!("parsing command: {err}"))
-            {
-                _ = self
-                    .events
-                    .send(Event::Command { command })
-                    .inspect_err(|err| {
-                        error!("sending command: {err}");
-                    });
-            }
+            self.handle_legacy(&mut stream, probe[0]);
         }
         Ok(())
+    }
+
+    /// Reads a legacy `paneru send-cmd` payload from `stream`. The first byte
+    /// of the size header has already been consumed by the demux step.
+    fn handle_legacy(&self, stream: &mut UnixStream, first_byte: u8) {
+        let mut size_tail = [0u8; 3];
+        if !full_read(stream, size_tail.len(), &mut size_tail) {
+            return;
+        }
+        let size_bytes = [first_byte, size_tail[0], size_tail[1], size_tail[2]];
+        let size = u32::from_le_bytes(size_bytes) as usize;
+        let mut buffer = vec![0u8; size];
+
+        if !full_read(stream, buffer.len(), &mut buffer) {
+            return;
+        }
+        let argv = buffer
+            .split(|c| *c == 0)
+            .filter(|s| !s.is_empty())
+            .map(|s| String::from_utf8_lossy(s).to_string())
+            .collect::<Vec<_>>();
+        let argv_ref = argv.iter().map(String::as_str).collect::<Vec<_>>();
+
+        if let Some(kind) = parse_query_request(&argv_ref) {
+            let (tx, rx) = channel();
+            _ = self
+                .events
+                .send(Event::StateQuery {
+                    kind,
+                    respond_to: tx,
+                })
+                .inspect_err(|err| {
+                    error!("sending state query: {err}");
+                });
+
+            match rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(response) => {
+                    _ = stream.write_all(response.as_bytes());
+                    _ = stream.write_all(b"\n");
+                }
+                Err(err) => error!("waiting for state query response: {err}"),
+            }
+            return;
+        }
+
+        if is_subscribe_request(&argv_ref) {
+            match stream.try_clone() {
+                Ok(clone) => {
+                    _ = self
+                        .events
+                        .send(Event::StateSubscribe {
+                            stream: Arc::new(Mutex::new(clone)),
+                        })
+                        .inspect_err(|err| {
+                            error!("registering state subscriber: {err}");
+                        });
+                }
+                Err(err) => error!("cloning subscriber stream: {err}"),
+            }
+            return;
+        }
+
+        if let Ok(command) =
+            parse_command(&argv_ref).inspect_err(|err| error!("parsing command: {err}"))
+        {
+            _ = self
+                .events
+                .send(Event::Command { command })
+                .inspect_err(|err| {
+                    error!("sending command: {err}");
+                });
+        }
     }
 }
 

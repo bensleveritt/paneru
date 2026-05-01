@@ -73,7 +73,11 @@ pub fn register_systems(app: &mut bevy::app::App) {
     );
     app.add_systems(
         PreUpdate,
-        (systems::dispatch_toplevel_triggers, systems::pump_events),
+        (
+            systems::dispatch_toplevel_triggers,
+            systems::pump_events,
+            systems::rpc_dispatch_system,
+        ),
     );
     app.add_systems(
         Update,
@@ -440,6 +444,7 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
         .insert_resource(FocusFollowsMouse(None))
         .insert_resource(PollForNotifications)
         .insert_resource(Initializing)
+        .insert_resource(crate::rpc::JsonRpcRouter::new())
         .insert_non_send_resource(watcher)
         .add_plugins(mouse::MouseEventsPlugin)
         .add_plugins(scroll::ScrollEventsPlugin)

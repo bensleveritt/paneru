@@ -14,6 +14,7 @@ mod menubar;
 mod overlay;
 mod platform;
 mod reader;
+mod rpc;
 mod util;
 
 #[cfg(test)]
