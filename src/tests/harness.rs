@@ -222,11 +222,13 @@ fn setup_world() -> App {
     bevy_app
         .add_plugins(MinimalPlugins)
         .init_resource::<bevy::ecs::message::Messages<Event>>()
+        .init_resource::<bevy::ecs::message::Messages<bevy::app::AppExit>>()
         .insert_resource(SkipReshuffle(false))
         .insert_resource(MissionControlActive(false))
         .insert_resource(FocusFollowsMouse(None))
         .insert_resource(Config::default())
         .insert_resource(Initializing)
+        .insert_resource(crate::rpc::JsonRpcRouter::new())
         .add_plugins(MouseEventsPlugin)
         .add_plugins(ScrollEventsPlugin)
         .add_plugins(WorkspaceEventsPlugin)

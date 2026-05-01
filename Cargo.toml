@@ -72,3 +72,5 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ctrlc = { version = "3.5", features = ["termination"] }
 xdg = "3.0"
 mockall = "0.14"
+schemars = "1"
+tokio = { version = "1", features = ["rt", "macros", "io-util", "net", "sync"] }

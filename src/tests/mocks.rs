@@ -629,6 +629,7 @@ impl MockState {
 
         wm.expect_get_associated_windows().return_const(vec![]);
         wm.expect_find_window_at_point().return_const(Ok(0));
+        wm.expect_dim_windows().return_const(());
 
         wm
     }

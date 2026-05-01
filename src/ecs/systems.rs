@@ -1146,3 +1146,60 @@ pub(crate) fn detect_tabbed_windows(
         }
     }
 }
+
+/// Drains [`Event::RpcRequest`] messages and answers each one via the embedded
+/// reply channel. Lives in the `PreUpdate` schedule so requests submitted by
+/// the socket worker thread on this tick are answered within the same tick.
+#[allow(clippy::needless_pass_by_value)]
+pub(super) fn rpc_dispatch_system(
+    mut messages: MessageReader<Event>,
+    router: Res<crate::rpc::JsonRpcRouter>,
+    mut exit: MessageWriter<AppExit>,
+) {
+    use crate::rpc::{PROTOCOL_VERSION, RpcError, RpcReply};
+
+    for event in messages.read() {
+        let Event::RpcRequest {
+            method,
+            params: _,
+            id: _,
+            reply,
+        } = event
+        else {
+            continue;
+        };
+
+        let result = match method.as_str() {
+            "initialize" => Ok(serde_json::json!({
+                "protocolVersion": PROTOCOL_VERSION,
+                "serverInfo": {
+                    "name": "paneru",
+                    "version": env!("CARGO_PKG_VERSION"),
+                },
+                "capabilities": {
+                    "tools": { "listChanged": false },
+                    "resources": { "subscribe": true, "listChanged": true },
+                },
+            })),
+            "ping" => Ok(serde_json::json!({})),
+            "server.shutdown" => {
+                exit.write(AppExit::Success);
+                Ok(serde_json::json!({}))
+            }
+            other if router.has_method(other) => {
+                // Method is registered but no Unit-1 dispatch arm matches yet.
+                // Future units add the arms; until then, surface a clear error.
+                Err(RpcError::internal(format!(
+                    "method {other} registered but not dispatched"
+                )))
+            }
+            other => Err(RpcError::method_not_found(other)),
+        };
+
+        let payload = match result {
+            Ok(value) => RpcReply::Ok(value),
+            Err(err) => RpcReply::Err(err),
+        };
+        let _ = reply.send(payload);
+    }
+}

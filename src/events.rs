@@ -11,6 +11,7 @@ use crate::config::Config;
 use crate::ecs::state::StateQueryKind;
 use crate::errors::Result;
 use crate::platform::{Modifiers, ProcessSerialNumber, WinID, WorkspaceId, WorkspaceObserver};
+use crate::rpc::RpcReplySender;
 use crate::util::AXUIWrapper;
 
 /// `Event` represents various system-level and application-specific occurrences that the window manager reacts to.
@@ -159,6 +160,19 @@ pub enum Event {
 
     /// A socket client has subscribed to line-delimited state events.
     StateSubscribe { stream: Arc<Mutex<UnixStream>> },
+
+    /// A JSON-RPC request arrived from a transport adapter and needs dispatch
+    /// on the Bevy main thread. The reply is delivered via `reply` exactly once.
+    RpcRequest {
+        method: String,
+        params: serde_json::Value,
+        id: serde_json::Value,
+        reply: RpcReplySender,
+    },
+
+    /// A connected RPC client has gone away. Subscriptions registered against
+    /// `client_id` should be cleaned up.
+    RpcDisconnect { client_id: u64 },
 }
 
 /// `EventSender` is a thin wrapper around a `std::sync::mpsc::Sender` for `Event`s.
