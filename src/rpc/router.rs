@@ -42,6 +42,14 @@ impl JsonRpcRouter {
             name: "server.shutdown",
             description: "Request the server to exit gracefully.",
         });
+        router.register(MethodDef {
+            name: "resources/list",
+            description: "List exposed paneru:// resources and templates.",
+        });
+        router.register(MethodDef {
+            name: "resources/read",
+            description: "Read the JSON contents of a paneru:// resource by URI.",
+        });
         router
     }
 

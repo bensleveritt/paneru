@@ -15,6 +15,7 @@
 //! the full design.
 
 pub mod error;
+pub mod resources;
 pub mod router;
 pub mod transport_socket;
 
