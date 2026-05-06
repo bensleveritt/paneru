@@ -32,6 +32,8 @@ pub enum ResourceUri {
     Strip(WorkspaceId),
     /// `paneru://flags/{window_id}` — observable per-window markers.
     Flags(WinID),
+    /// `paneru://config` — resolved runtime configuration snapshot.
+    Config,
 }
 
 impl ResourceUri {
@@ -48,6 +50,7 @@ impl ResourceUri {
             (Some("windows"), Some(id), None) => id.parse::<WinID>().ok().map(Self::WindowById),
             (Some("strip"), Some(id), None) => id.parse::<WorkspaceId>().ok().map(Self::Strip),
             (Some("flags"), Some(id), None) => id.parse::<WinID>().ok().map(Self::Flags),
+            (Some("config"), None, _) => Some(Self::Config),
             _ => None,
         }
     }
@@ -79,6 +82,12 @@ pub fn catalog() -> Value {
                 "uri": "paneru://windows",
                 "name": "All managed windows",
                 "description": "Flat list of every managed window across all virtual workspaces.",
+                "mimeType": "application/json"
+            },
+            {
+                "uri": "paneru://config",
+                "name": "Resolved runtime configuration",
+                "description": "Runtime config values after defaults and legacy/modern key merging.",
                 "mimeType": "application/json"
             }
         ],
@@ -137,11 +146,13 @@ pub fn slice(uri: &ResourceUri, state: &PaneruQueryState) -> Result<Value, RpcEr
             .find(|window| window.window_id == *id)
             .map(|w| serde_json::to_value(w).unwrap_or(Value::Null))
             .ok_or_else(|| RpcError::resource_not_found(&format!("paneru://windows/{id}"))),
-        // Strip and Flags need live ECS access beyond `PaneruQueryState`. The
-        // dispatcher must branch on these URIs before calling `slice`.
-        ResourceUri::Strip(_) | ResourceUri::Flags(_) => Err(RpcError::internal(
-            "ECS-backed URI dispatched through slice(); use the dispatcher's strip/flags arm",
-        )),
+        // Strip, Flags, Config need live access beyond `PaneruQueryState`.
+        // The dispatcher must branch on these URIs before calling `slice`.
+        ResourceUri::Strip(_) | ResourceUri::Flags(_) | ResourceUri::Config => {
+            Err(RpcError::internal(
+                "non-PaneruQueryState URI dispatched through slice(); use the dispatcher arm",
+            ))
+        }
     }
 }
 
@@ -189,11 +200,15 @@ mod tests {
             ResourceUri::parse("paneru://flags/42"),
             Some(ResourceUri::Flags(42))
         );
+        assert_eq!(
+            ResourceUri::parse("paneru://config"),
+            Some(ResourceUri::Config)
+        );
     }
 
     #[test]
     fn rejects_unknown_and_malformed_uris() {
-        assert_eq!(ResourceUri::parse("paneru://config"), None);
+        assert_eq!(ResourceUri::parse("paneru://rules"), None);
         assert_eq!(ResourceUri::parse("paneru://windows/nope"), None);
         assert_eq!(ResourceUri::parse("paneru://strip/nope"), None);
         assert_eq!(ResourceUri::parse("paneru://flags/nope"), None);

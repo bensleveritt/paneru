@@ -1161,10 +1161,11 @@ pub(super) fn rpc_dispatch_system(
     fullscreen_markers: Query<&NativeFullscreenMarker>,
     windows: Windows,
     apps: Query<&Application>,
+    config: Option<Res<Config>>,
 ) {
     use crate::ecs::state::PaneruQueryState;
     use crate::rpc::resources::{self, ResourceUri};
-    use crate::rpc::schema::{PaneruFlagsState, PaneruStripState};
+    use crate::rpc::schema::{PaneruConfigState, PaneruFlagsState, PaneruStripState};
     use crate::rpc::{PROTOCOL_VERSION, RpcError, RpcReply};
 
     for event in messages.read() {
@@ -1222,6 +1223,14 @@ pub(super) fn rpc_dispatch_system(
                                 })
                                 .ok_or_else(|| RpcError::resource_not_found(uri_str))
                         }
+                        Some(ResourceUri::Config) => match config.as_deref() {
+                            Some(cfg) => Ok(resources::read_response(
+                                uri_str,
+                                serde_json::to_value(PaneruConfigState::extract(cfg))
+                                    .unwrap_or(serde_json::Value::Null),
+                            )),
+                            None => Err(RpcError::internal("config resource not initialized")),
+                        },
                         Some(parsed) => {
                             let state =
                                 PaneruQueryState::extract(&workspaces, &displays, &windows, &apps);

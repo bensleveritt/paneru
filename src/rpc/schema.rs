@@ -11,6 +11,8 @@ use bevy::ecs::query::Has;
 use bevy::ecs::system::Query;
 use serde::Serialize;
 
+use crate::config::Config;
+use crate::config::decorations::BorderRadiusOption;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::params::Windows;
 use crate::ecs::{ActiveWorkspaceMarker, NativeFullscreenMarker, Unmanaged};
@@ -122,6 +124,97 @@ impl PaneruFlagsState {
             full_width: windows.full_width(entity).is_some(),
             native_fullscreen: fullscreen_markers.get(entity).is_ok(),
         })
+    }
+}
+
+/// Live `paneru://config` document — resolved runtime configuration values.
+///
+/// Reflects what paneru is actually applying after merging defaults and
+/// legacy/modern config keys, not the raw TOML the user wrote. Captured as a
+/// snapshot at read time; subscribers will need to re-read after a config
+/// reload (Unit 4 wires the notification).
+#[derive(Clone, Debug, Serialize)]
+pub struct PaneruConfigState {
+    pub animation_speed: f64,
+    pub focus_follows_mouse: bool,
+    pub mouse_follows_focus: bool,
+    pub auto_center: bool,
+    pub horizontal_mouse_warp: Option<i16>,
+    pub horizontal_mouse_warp_offset: i32,
+    pub preset_column_widths: Vec<f64>,
+    pub sliver_height: f64,
+    pub sliver_width: i32,
+    pub edge_padding: PaneruEdgePadding,
+    pub dim_inactive_opacity: f32,
+    pub dim_inactive_color: PaneruColor,
+    pub border_active_window: bool,
+    pub border_color: PaneruColor,
+    pub border_opacity: f64,
+    pub border_width: f64,
+    pub border_radius: PaneruBorderRadius,
+    pub menubar_height: Option<i32>,
+    pub window_hidden_ratio: f64,
+    pub window_resize_cycle: bool,
+    pub swipe_sensitivity: f64,
+    pub swipe_deceleration: f64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct PaneruEdgePadding {
+    pub top: i32,
+    pub bottom: i32,
+    pub left: i32,
+    pub right: i32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct PaneruColor {
+    pub r: f64,
+    pub g: f64,
+    pub b: f64,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum PaneruBorderRadius {
+    Auto,
+    Value { value: f64 },
+}
+
+impl PaneruConfigState {
+    pub fn extract(config: &Config) -> Self {
+        let (top, bottom, left, right) = config.edge_padding();
+        let (dr, dg, db) = config.dim_inactive_color();
+        let (br, bg, bb) = config.border_color();
+        let border_radius = match config.border_radius() {
+            BorderRadiusOption::Auto => PaneruBorderRadius::Auto,
+            BorderRadiusOption::Value(value) => PaneruBorderRadius::Value { value },
+        };
+
+        Self {
+            animation_speed: config.animation_speed(),
+            focus_follows_mouse: config.focus_follows_mouse(),
+            mouse_follows_focus: config.mouse_follows_focus(),
+            auto_center: config.auto_center(),
+            horizontal_mouse_warp: config.horizontal_mouse_warp(),
+            horizontal_mouse_warp_offset: config.horizontal_mouse_warp_offset(),
+            preset_column_widths: config.preset_column_widths(),
+            sliver_height: config.sliver_height(),
+            sliver_width: config.sliver_width(),
+            edge_padding: PaneruEdgePadding { top, bottom, left, right },
+            dim_inactive_opacity: config.dim_inactive_opacity(),
+            dim_inactive_color: PaneruColor { r: dr, g: dg, b: db },
+            border_active_window: config.border_active_window(),
+            border_color: PaneruColor { r: br, g: bg, b: bb },
+            border_opacity: config.border_opacity(),
+            border_width: config.border_width(),
+            border_radius,
+            menubar_height: config.menubar_height(),
+            window_hidden_ratio: config.window_hidden_ratio(),
+            window_resize_cycle: config.window_resize_cycle(),
+            swipe_sensitivity: config.swipe_sensitivity(),
+            swipe_deceleration: config.swipe_deceleration(),
+        }
     }
 }
 
