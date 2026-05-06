@@ -10,7 +10,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 
 use crate::events::Event;
-use crate::rpc::{PROTOCOL_VERSION, RpcReply};
+use crate::rpc::{MCP_PROTOCOL_VERSION, PROTOCOL_VERSION, RpcReply};
 use crate::rpc::error::{INTERNAL_ERROR, METHOD_NOT_FOUND};
 use crate::tests::harness::TestHarness;
 
@@ -39,9 +39,16 @@ fn initialize_returns_capabilities_and_protocol_version() {
     let RpcReply::Ok(value) = dispatch("initialize", serde_json::json!({})) else {
         panic!("expected ok reply");
     };
+    // No client-supplied protocolVersion → server falls back to MCP_PROTOCOL_VERSION.
     assert_eq!(
         value
             .get("protocolVersion")
+            .and_then(serde_json::Value::as_str),
+        Some(MCP_PROTOCOL_VERSION)
+    );
+    assert_eq!(
+        value
+            .get("_paneruProtocol")
             .and_then(serde_json::Value::as_str),
         Some(PROTOCOL_VERSION)
     );
@@ -53,6 +60,22 @@ fn initialize_returns_capabilities_and_protocol_version() {
     assert!(
         capabilities.contains_key("resources"),
         "resources capability"
+    );
+}
+
+#[test]
+fn initialize_echoes_client_protocol_version() {
+    let RpcReply::Ok(value) = dispatch(
+        "initialize",
+        serde_json::json!({ "protocolVersion": "2025-06-18" }),
+    ) else {
+        panic!("expected ok reply");
+    };
+    assert_eq!(
+        value
+            .get("protocolVersion")
+            .and_then(serde_json::Value::as_str),
+        Some("2025-06-18")
     );
 }
 

@@ -183,6 +183,56 @@ pub enum PaneruBorderRadius {
     Value { value: f64 },
 }
 
+/// One configured window rule — keyed by its TOML `[windows.<key>]` heading.
+#[derive(Clone, Debug, Serialize)]
+pub struct PaneruRule {
+    pub key: String,
+    pub title_pattern: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub floating: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub index: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vertical_padding: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub horizontal_padding: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dont_focus: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub border_radius: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub bindings_passthrough: Vec<String>,
+}
+
+impl PaneruRule {
+    pub fn extract_all(config: &Config) -> Vec<Self> {
+        config
+            .rules_snapshot()
+            .into_iter()
+            .map(|(key, params)| Self {
+                key,
+                title_pattern: params.title_pattern().to_string(),
+                bundle_id: params.bundle_id().map(str::to_string),
+                floating: params.floating,
+                index: params.index,
+                vertical_padding: params.vertical_padding,
+                horizontal_padding: params.horizontal_padding,
+                dont_focus: params.dont_focus,
+                width: params.width,
+                grid: params.grid.clone(),
+                border_radius: params.border_radius,
+                bindings_passthrough: params.bindings_passthrough().to_vec(),
+            })
+            .collect()
+    }
+}
+
 /// Live `paneru://displays` document — one entry per known display.
 #[derive(Clone, Debug, Serialize)]
 pub struct PaneruDisplayState {

@@ -18,6 +18,7 @@ pub mod error;
 pub mod resources;
 pub mod router;
 pub mod schema;
+pub mod stdio_bridge;
 pub mod tools;
 pub mod transport_socket;
 
@@ -49,5 +50,9 @@ pub enum RpcReply {
 /// only sends once before dropping the sender.
 pub type RpcReplySender = Sender<RpcReply>;
 
-/// Protocol version paneru advertises during `initialize`.
+/// Paneru-native protocol version. Surfaced via `initialize._paneruProtocol`.
 pub const PROTOCOL_VERSION: &str = "paneru-rpc/1";
+
+/// MCP protocol version paneru is built against. Used as a fallback when the
+/// client doesn't include a `protocolVersion` in `initialize`.
+pub const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
