@@ -28,8 +28,9 @@ use crate::ecs::layout::LayoutStrip;
 use crate::ecs::params::{ActiveDisplay, Windows};
 use crate::ecs::{
     ActiveWorkspaceMarker, Bounds, BruteforceWindows, FlashMessage, Initializing,
-    LocateDockTrigger, MissionControlActive, Position, RefreshWindowSizes, RestoreWindowState,
-    Scrolling, SelectedVirtualMarker, Unmanaged, WidthRatio, WindowProperties, focus_entity,
+    LocateDockTrigger, MissionControlActive, NativeFullscreenMarker, Position, RefreshWindowSizes,
+    RestoreWindowState, Scrolling, SelectedVirtualMarker, Unmanaged, WidthRatio, WindowProperties,
+    focus_entity,
 };
 use crate::events::Event;
 use crate::manager::{
@@ -1185,11 +1186,13 @@ pub(super) fn rpc_dispatch_system(
     mut exit: MessageWriter<AppExit>,
     workspaces: Query<(&ChildOf, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
     displays: Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
+    fullscreen_markers: Query<&NativeFullscreenMarker>,
     windows: Windows,
     apps: Query<&Application>,
 ) {
     use crate::ecs::state::PaneruQueryState;
     use crate::rpc::resources::{self, ResourceUri};
+    use crate::rpc::schema::{PaneruFlagsState, PaneruStripState};
     use crate::rpc::{PROTOCOL_VERSION, RpcError, RpcReply};
 
     for event in messages.read() {
@@ -1227,6 +1230,26 @@ pub(super) fn rpc_dispatch_system(
                     None => Err(RpcError::invalid_params("missing 'uri'")),
                     Some(uri_str) => match ResourceUri::parse(uri_str) {
                         None => Err(RpcError::resource_not_found(uri_str)),
+                        Some(ResourceUri::Strip(workspace_id)) => {
+                            PaneruStripState::extract(workspace_id, &workspaces, &windows, &apps)
+                                .map(|state| {
+                                    resources::read_response(
+                                        uri_str,
+                                        serde_json::to_value(&state).unwrap_or(serde_json::Value::Null),
+                                    )
+                                })
+                                .ok_or_else(|| RpcError::resource_not_found(uri_str))
+                        }
+                        Some(ResourceUri::Flags(window_id)) => {
+                            PaneruFlagsState::extract(window_id, &windows, &fullscreen_markers)
+                                .map(|state| {
+                                    resources::read_response(
+                                        uri_str,
+                                        serde_json::to_value(&state).unwrap_or(serde_json::Value::Null),
+                                    )
+                                })
+                                .ok_or_else(|| RpcError::resource_not_found(uri_str))
+                        }
                         Some(parsed) => {
                             let state =
                                 PaneruQueryState::extract(&workspaces, &displays, &windows, &apps);

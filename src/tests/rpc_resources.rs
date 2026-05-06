@@ -213,3 +213,84 @@ fn resources_read_missing_uri_param_returns_invalid_params() {
     };
     assert_eq!(err.code, INVALID_PARAMS);
 }
+
+#[test]
+fn resources_read_strip_returns_columns_for_workspace() {
+    use crate::tests::TEST_WORKSPACE_ID;
+    let mut harness = TestHarness::new().with_windows(2);
+    harness.app.update();
+    let reply = ok(dispatch_with_world(
+        &mut harness,
+        "resources/read",
+        serde_json::json!({ "uri": format!("paneru://strip/{TEST_WORKSPACE_ID}") }),
+    ));
+
+    let strip = read_text(reply);
+    assert_eq!(strip["native_workspace_id"], TEST_WORKSPACE_ID);
+    assert_eq!(strip["active"], true);
+    let columns = strip["columns"].as_array().expect("columns array");
+    assert_eq!(columns.len(), 2, "two single-window columns expected");
+    let kinds: Vec<&str> = columns
+        .iter()
+        .filter_map(|c| c["kind"].as_str())
+        .collect();
+    assert_eq!(kinds, vec!["single", "single"]);
+    assert!(
+        columns.iter().any(|c| c["window"]["focused"] == true),
+        "exactly one column has focus"
+    );
+}
+
+#[test]
+fn resources_read_strip_unknown_workspace_returns_resource_not_found() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.app.update();
+    let reply = dispatch_with_world(
+        &mut harness,
+        "resources/read",
+        serde_json::json!({ "uri": "paneru://strip/9999999" }),
+    );
+
+    let RpcReply::Err(err) = reply else {
+        panic!("expected error reply");
+    };
+    assert_eq!(err.code, RESOURCE_NOT_FOUND);
+    assert!(err.message.contains("paneru://strip/9999999"));
+}
+
+#[test]
+fn resources_read_flags_returns_per_window_markers() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.app.update();
+    let reply = ok(dispatch_with_world(
+        &mut harness,
+        "resources/read",
+        serde_json::json!({ "uri": "paneru://flags/0" }),
+    ));
+
+    let flags = read_text(reply);
+    assert_eq!(flags["window_id"], 0);
+    assert_eq!(flags["focused"], true);
+    assert_eq!(flags["full_width"], false);
+    assert_eq!(flags["native_fullscreen"], false);
+    assert!(
+        flags.get("unmanaged").is_none() || flags["unmanaged"].is_null(),
+        "managed window has no unmanaged flag"
+    );
+}
+
+#[test]
+fn resources_read_flags_unknown_window_returns_resource_not_found() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.app.update();
+    let reply = dispatch_with_world(
+        &mut harness,
+        "resources/read",
+        serde_json::json!({ "uri": "paneru://flags/9999" }),
+    );
+
+    let RpcReply::Err(err) = reply else {
+        panic!("expected error reply");
+    };
+    assert_eq!(err.code, RESOURCE_NOT_FOUND);
+}
