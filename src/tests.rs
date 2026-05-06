@@ -8,6 +8,7 @@ mod interaction;
 mod mocks;
 mod rpc_dispatch;
 mod rpc_resources;
+mod rpc_tools;
 mod state;
 mod tiling;
 

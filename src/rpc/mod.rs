@@ -18,6 +18,7 @@ pub mod error;
 pub mod resources;
 pub mod router;
 pub mod schema;
+pub mod tools;
 pub mod transport_socket;
 
 use serde_json::Value;
