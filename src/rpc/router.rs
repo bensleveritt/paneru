@@ -50,6 +50,14 @@ impl JsonRpcRouter {
             name: "resources/read",
             description: "Read the JSON contents of a paneru:// resource by URI.",
         });
+        router.register(MethodDef {
+            name: "tools/list",
+            description: "List exposed tools with their JSON Schema input contracts.",
+        });
+        router.register(MethodDef {
+            name: "tools/call",
+            description: "Invoke a tool by name with structured arguments.",
+        });
         router
     }
 

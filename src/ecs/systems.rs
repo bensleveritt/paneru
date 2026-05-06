@@ -1156,6 +1156,7 @@ pub(super) fn rpc_dispatch_system(
     mut messages: MessageReader<Event>,
     router: Res<crate::rpc::JsonRpcRouter>,
     mut exit: MessageWriter<AppExit>,
+    mut commands: Commands,
     workspaces: Query<(&ChildOf, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
     displays: Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
     displays_for_listing: Query<(&Display, Has<ActiveDisplayMarker>)>,
@@ -1169,6 +1170,7 @@ pub(super) fn rpc_dispatch_system(
     use crate::rpc::schema::{
         PaneruConfigState, PaneruDisplayState, PaneruFlagsState, PaneruStripState,
     };
+    use crate::rpc::tools;
     use crate::rpc::{PROTOCOL_VERSION, RpcError, RpcReply};
 
     for event in messages.read() {
@@ -1198,6 +1200,24 @@ pub(super) fn rpc_dispatch_system(
             "server.shutdown" => {
                 exit.write(AppExit::Success);
                 Ok(serde_json::json!({}))
+            }
+            "tools/list" => Ok(tools::catalog()),
+            "tools/call" => {
+                let name = params.get("name").and_then(|v| v.as_str());
+                let empty = serde_json::Value::Object(serde_json::Map::new());
+                let arguments = params.get("arguments").unwrap_or(&empty);
+                match name {
+                    None => Err(RpcError::invalid_params("missing 'name'")),
+                    Some(tool_name) => match tools::parse_call(tool_name, arguments) {
+                        Ok(command) => {
+                            commands.trigger(crate::ecs::SendMessageTrigger(Event::Command {
+                                command,
+                            }));
+                            Ok(tools::ok_response(tool_name))
+                        }
+                        Err(err) => Err(err),
+                    },
+                }
             }
             "resources/list" => Ok(resources::catalog()),
             "resources/read" => {
