@@ -294,3 +294,32 @@ fn resources_read_flags_unknown_window_returns_resource_not_found() {
     };
     assert_eq!(err.code, RESOURCE_NOT_FOUND);
 }
+
+#[test]
+fn resources_read_config_returns_resolved_runtime_values() {
+    let mut harness = TestHarness::new().with_windows(0);
+    harness.app.update();
+    let reply = ok(dispatch_with_world(
+        &mut harness,
+        "resources/read",
+        serde_json::json!({ "uri": "paneru://config" }),
+    ));
+
+    let config = read_text(reply);
+    // Default Config — verify the document shape and that primitives serialize.
+    assert!(config["animation_speed"].as_f64().is_some());
+    assert!(config["focus_follows_mouse"].is_boolean());
+    assert!(config["mouse_follows_focus"].is_boolean());
+    assert!(config["preset_column_widths"].is_array());
+    assert_eq!(
+        config["edge_padding"]["top"]
+            .as_i64()
+            .or_else(|| config["edge_padding"]["top"].as_u64().map(|v| v as i64)),
+        Some(0)
+    );
+    assert_eq!(config["dim_inactive_color"]["r"], 0.0);
+    let kind = config["border_radius"]["kind"]
+        .as_str()
+        .expect("border_radius.kind is a string");
+    assert!(matches!(kind, "auto" | "value"));
+}
