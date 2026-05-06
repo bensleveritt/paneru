@@ -1196,10 +1196,10 @@ pub(super) fn rpc_dispatch_system(
     use crate::ecs::state::PaneruQueryState;
     use crate::rpc::resources::{self, ResourceUri};
     use crate::rpc::schema::{
-        PaneruConfigState, PaneruDisplayState, PaneruFlagsState, PaneruStripState,
+        PaneruConfigState, PaneruDisplayState, PaneruFlagsState, PaneruRule, PaneruStripState,
     };
     use crate::rpc::tools;
-    use crate::rpc::{PROTOCOL_VERSION, RpcError, RpcReply};
+    use crate::rpc::{MCP_PROTOCOL_VERSION, PROTOCOL_VERSION, RpcError, RpcReply};
 
     for event in messages.read() {
         let Event::RpcRequest {
@@ -1213,17 +1213,33 @@ pub(super) fn rpc_dispatch_system(
         };
 
         let result = match method.as_str() {
-            "initialize" => Ok(serde_json::json!({
-                "protocolVersion": PROTOCOL_VERSION,
-                "serverInfo": {
-                    "name": "paneru",
-                    "version": env!("CARGO_PKG_VERSION"),
-                },
-                "capabilities": {
-                    "tools": { "listChanged": false },
-                    "resources": { "subscribe": true, "listChanged": true },
-                },
-            })),
+            "initialize" => {
+                // Echo the client's protocolVersion when present (MCP convention);
+                // otherwise advertise paneru's preferred MCP version. The wire
+                // shapes paneru exposes (tools/list, tools/call, resources/list,
+                // resources/read) are MCP-compatible since Unit 2.
+                let client_version = params
+                    .get("protocolVersion")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(MCP_PROTOCOL_VERSION);
+                Ok(serde_json::json!({
+                    "protocolVersion": client_version,
+                    "serverInfo": {
+                        "name": "paneru",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    },
+                    "capabilities": {
+                        "tools": { "listChanged": false },
+                        "resources": { "subscribe": false, "listChanged": false },
+                    },
+                    "_paneruProtocol": PROTOCOL_VERSION,
+                }))
+            }
+            // Notification clients send after initialize. No reply needed but
+            // we acknowledge to keep the request/response pump simple. Clients
+            // that send this as a notification (no id) will see the reply
+            // dropped at the transport layer.
+            "notifications/initialized" => Ok(serde_json::json!({})),
             "ping" => Ok(serde_json::json!({})),
             "server.shutdown" => {
                 exit.write(AppExit::Success);
@@ -1289,6 +1305,14 @@ pub(super) fn rpc_dispatch_system(
                             ))
                             .unwrap_or(serde_json::Value::Null),
                         )),
+                        Some(ResourceUri::Rules) => match config.as_deref() {
+                            Some(cfg) => Ok(resources::read_response(
+                                uri_str,
+                                serde_json::to_value(PaneruRule::extract_all(cfg))
+                                    .unwrap_or(serde_json::Value::Null),
+                            )),
+                            None => Err(RpcError::internal("config resource not initialized")),
+                        },
                         Some(parsed) => {
                             let state =
                                 PaneruQueryState::extract(&workspaces, &displays, &windows, &apps);

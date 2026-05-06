@@ -402,6 +402,22 @@ impl Config {
     /// # Returns
     ///
     /// `Some(WindowParams)` if matching window properties are found, otherwise `None`.
+    /// Snapshot of all configured window rules as `(config_key, params)`. The
+    /// key matches the TOML `[windows.<key>]` heading. Used by paneru's RPC
+    /// `paneru://rules` resource. Read-only; no rule mutation API.
+    pub fn rules_snapshot(&self) -> Vec<(String, WindowParams)> {
+        self.inner()
+            .windows
+            .as_ref()
+            .map(|windows| {
+                windows
+                    .iter()
+                    .map(|(key, params)| (key.clone(), params.clone()))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn find_window_properties(&self, title: &str, bundle_id: &str) -> Vec<WindowParams> {
         self.inner()
             .windows
@@ -1031,6 +1047,25 @@ pub struct WindowParams {
 
 impl WindowParams {
     #![allow(unused)]
+
+    /// Returns the title-matching regex pattern as the source string the user
+    /// configured. Used by RPC `paneru://rules` to surface the rule shape.
+    pub fn title_pattern(&self) -> &str {
+        self.title.as_str()
+    }
+
+    /// Returns the optional bundle id this rule constrains to, if any.
+    pub fn bundle_id(&self) -> Option<&str> {
+        self.bundle_id.as_deref()
+    }
+
+    /// Returns the unparsed `bindings_passthrough` strings as the user wrote
+    /// them. The resolved `(keycode, modifiers)` pairs are accessed via
+    /// [`Self::passthrough_keys`].
+    pub fn bindings_passthrough(&self) -> &[String] {
+        &self.bindings_passthrough
+    }
+
     pub fn new(title: &str, bundle_id: Option<String>) -> Self {
         Self {
             title: Regex::new(title).unwrap(),

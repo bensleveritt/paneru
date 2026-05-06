@@ -36,6 +36,8 @@ pub enum ResourceUri {
     Config,
     /// `paneru://displays` — array of known displays with bounds and active flag.
     Displays,
+    /// `paneru://rules` — configured per-window rules.
+    Rules,
 }
 
 impl ResourceUri {
@@ -54,6 +56,7 @@ impl ResourceUri {
             (Some("flags"), Some(id), None) => id.parse::<WinID>().ok().map(Self::Flags),
             (Some("config"), None, _) => Some(Self::Config),
             (Some("displays"), None, _) => Some(Self::Displays),
+            (Some("rules"), None, _) => Some(Self::Rules),
             _ => None,
         }
     }
@@ -97,6 +100,12 @@ pub fn catalog() -> Value {
                 "uri": "paneru://displays",
                 "name": "Known displays",
                 "description": "Array of displays paneru is tracking, with bounds and active flag.",
+                "mimeType": "application/json"
+            },
+            {
+                "uri": "paneru://rules",
+                "name": "Configured window rules",
+                "description": "Per-window rules from [windows.*] config sections.",
                 "mimeType": "application/json"
             }
         ],
@@ -155,13 +164,14 @@ pub fn slice(uri: &ResourceUri, state: &PaneruQueryState) -> Result<Value, RpcEr
             .find(|window| window.window_id == *id)
             .map(|w| serde_json::to_value(w).unwrap_or(Value::Null))
             .ok_or_else(|| RpcError::resource_not_found(&format!("paneru://windows/{id}"))),
-        // Strip, Flags, Config, Displays need live access beyond
+        // Strip, Flags, Config, Displays, Rules need live access beyond
         // `PaneruQueryState`. The dispatcher must branch on these URIs before
         // calling `slice`.
         ResourceUri::Strip(_)
         | ResourceUri::Flags(_)
         | ResourceUri::Config
-        | ResourceUri::Displays => Err(RpcError::internal(
+        | ResourceUri::Displays
+        | ResourceUri::Rules => Err(RpcError::internal(
             "non-PaneruQueryState URI dispatched through slice(); use the dispatcher arm",
         )),
     }
@@ -219,11 +229,15 @@ mod tests {
             ResourceUri::parse("paneru://displays"),
             Some(ResourceUri::Displays)
         );
+        assert_eq!(
+            ResourceUri::parse("paneru://rules"),
+            Some(ResourceUri::Rules)
+        );
     }
 
     #[test]
     fn rejects_unknown_and_malformed_uris() {
-        assert_eq!(ResourceUri::parse("paneru://rules"), None);
+        assert_eq!(ResourceUri::parse("paneru://nonsense"), None);
         assert_eq!(ResourceUri::parse("paneru://windows/nope"), None);
         assert_eq!(ResourceUri::parse("paneru://strip/nope"), None);
         assert_eq!(ResourceUri::parse("paneru://flags/nope"), None);

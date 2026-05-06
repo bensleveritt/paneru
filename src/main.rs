@@ -89,6 +89,11 @@ pub enum SubCmd {
         #[arg(long)]
         json: bool,
     },
+
+    /// Runs paneru as an MCP-compatible JSON-RPC server over stdio.
+    /// Bridges stdin/stdout to the running daemon's Unix socket so MCP hosts
+    /// (Claude Desktop, Claude Code) can drive paneru.
+    Rpc,
 }
 
 #[derive(Clone, Debug, Subcommand)]
@@ -170,6 +175,7 @@ fn main() -> Result<()> {
             print!("{output}");
         }
         SubCmd::Subscribe { json: _ } => CommandReader::subscribe_json()?,
+        SubCmd::Rpc => rpc::stdio_bridge::run()?,
     }
     Ok(())
 }

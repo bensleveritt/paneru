@@ -296,6 +296,25 @@ fn resources_read_flags_unknown_window_returns_resource_not_found() {
 }
 
 #[test]
+fn resources_read_rules_returns_array_for_default_config() {
+    let mut harness = TestHarness::new().with_windows(0);
+    harness.app.update();
+    let reply = ok(dispatch_with_world(
+        &mut harness,
+        "resources/read",
+        serde_json::json!({ "uri": "paneru://rules" }),
+    ));
+
+    let rules = read_text(reply);
+    let arr = rules.as_array().expect("rules should be an array");
+    // Default Config has no rules; just confirm the document shape is right.
+    assert!(
+        arr.is_empty() || arr[0]["title_pattern"].is_string(),
+        "rules array shape"
+    );
+}
+
+#[test]
 fn resources_read_displays_returns_array_with_active_flag() {
     let mut harness = TestHarness::new().with_windows(1);
     harness.app.update();

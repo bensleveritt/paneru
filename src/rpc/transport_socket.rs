@@ -77,7 +77,11 @@ pub fn serve(stream: UnixStream, first_byte: u8, events: &EventSender) -> Result
             continue;
         }
 
-        let response = handle_line(trimmed, events);
+        let outcome = handle_line(trimmed, events);
+        let Some(response) = outcome else {
+            // Notification — JSON-RPC 2.0 says no response is sent.
+            continue;
+        };
         let mut payload = serde_json::to_vec(&response).unwrap_or_else(|err| {
             error!("rpc: serializing response failed: {err}");
             br#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"Internal error"}}"#
@@ -128,43 +132,54 @@ impl JsonRpcResponse {
 }
 
 /// Parses one NDJSON line, dispatches to the Bevy world, and synthesizes the
-/// JSON-RPC response. Returns the response object — the caller serializes it.
-fn handle_line(line: &str, events: &EventSender) -> JsonRpcResponse {
+/// JSON-RPC response. Returns `None` for notification-shaped requests (no
+/// `id` field) since JSON-RPC 2.0 forbids responding to notifications.
+fn handle_line(line: &str, events: &EventSender) -> Option<JsonRpcResponse> {
     let value: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(err) => {
             warn!("rpc: parse error: {err}");
-            return JsonRpcResponse::err(Value::Null, RpcError::parse_error(err.to_string()));
+            return Some(JsonRpcResponse::err(
+                Value::Null,
+                RpcError::parse_error(err.to_string()),
+            ));
         }
     };
 
     let Some(obj) = value.as_object() else {
-        return JsonRpcResponse::err(
+        return Some(JsonRpcResponse::err(
             Value::Null,
             RpcError::invalid_request("request must be a JSON object"),
-        );
+        ));
     };
 
+    let is_notification = !obj.contains_key("id");
     let id = obj.get("id").cloned().unwrap_or(Value::Null);
 
     if obj.get("jsonrpc").and_then(Value::as_str) != Some("2.0") {
-        return JsonRpcResponse::err(
+        if is_notification {
+            return None;
+        }
+        return Some(JsonRpcResponse::err(
             id,
             RpcError {
                 code: INVALID_REQUEST,
                 message: "Invalid Request".into(),
                 data: Some(Value::String("jsonrpc must be \"2.0\"".into())),
             },
-        );
+        ));
     }
 
     let method = match obj.get("method").and_then(Value::as_str) {
         Some(m) => m.to_string(),
         None => {
-            return JsonRpcResponse::err(
+            if is_notification {
+                return None;
+            }
+            return Some(JsonRpcResponse::err(
                 id,
                 RpcError::invalid_request("missing \"method\" field"),
-            );
+            ));
         }
     };
 
@@ -180,15 +195,26 @@ fn handle_line(line: &str, events: &EventSender) -> JsonRpcResponse {
 
     if let Err(err) = events.send(request) {
         error!("rpc: failed to enqueue request: {err}");
-        return JsonRpcResponse::err(id, RpcError::internal("dispatcher unavailable"));
+        if is_notification {
+            return None;
+        }
+        return Some(JsonRpcResponse::err(
+            id,
+            RpcError::internal("dispatcher unavailable"),
+        ));
     }
 
-    match rx.recv_timeout(DISPATCH_REPLY_TIMEOUT) {
+    let dispatched = rx.recv_timeout(DISPATCH_REPLY_TIMEOUT);
+    if is_notification {
+        return None;
+    }
+
+    Some(match dispatched {
         Ok(RpcReply::Ok(value)) => JsonRpcResponse::ok(id, value),
         Ok(RpcReply::Err(error)) => JsonRpcResponse::err(id, error),
         Err(err) => {
             error!("rpc: timed out waiting for dispatcher: {err}");
             JsonRpcResponse::err(id, RpcError::internal("dispatcher timeout"))
         }
-    }
+    })
 }
