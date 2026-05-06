@@ -3,6 +3,7 @@ mod harness;
 mod interaction;
 mod mocks;
 mod rpc_dispatch;
+mod rpc_resources;
 mod session_restore;
 mod state;
 mod tabs;

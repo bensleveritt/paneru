@@ -1150,18 +1150,24 @@ pub(crate) fn detect_tabbed_windows(
 /// Drains [`Event::RpcRequest`] messages and answers each one via the embedded
 /// reply channel. Lives in the `PreUpdate` schedule so requests submitted by
 /// the socket worker thread on this tick are answered within the same tick.
-#[allow(clippy::needless_pass_by_value)]
+#[allow(clippy::needless_pass_by_value, clippy::type_complexity)]
 pub(super) fn rpc_dispatch_system(
     mut messages: MessageReader<Event>,
     router: Res<crate::rpc::JsonRpcRouter>,
     mut exit: MessageWriter<AppExit>,
+    workspaces: Query<(&ChildOf, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    displays: Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
+    windows: Windows,
+    apps: Query<&Application>,
 ) {
+    use crate::ecs::state::PaneruQueryState;
+    use crate::rpc::resources::{self, ResourceUri};
     use crate::rpc::{PROTOCOL_VERSION, RpcError, RpcReply};
 
     for event in messages.read() {
         let Event::RpcRequest {
             method,
-            params: _,
+            params,
             id: _,
             reply,
         } = event
@@ -1185,6 +1191,22 @@ pub(super) fn rpc_dispatch_system(
             "server.shutdown" => {
                 exit.write(AppExit::Success);
                 Ok(serde_json::json!({}))
+            }
+            "resources/list" => Ok(resources::catalog()),
+            "resources/read" => {
+                let uri = params.get("uri").and_then(|v| v.as_str());
+                match uri {
+                    None => Err(RpcError::invalid_params("missing 'uri'")),
+                    Some(uri_str) => match ResourceUri::parse(uri_str) {
+                        None => Err(RpcError::resource_not_found(uri_str)),
+                        Some(parsed) => {
+                            let state =
+                                PaneruQueryState::extract(&workspaces, &displays, &windows, &apps);
+                            resources::slice(&parsed, &state)
+                                .map(|value| resources::read_response(uri_str, value))
+                        }
+                    },
+                }
             }
             other if router.has_method(other) => {
                 // Method is registered but no Unit-1 dispatch arm matches yet.
