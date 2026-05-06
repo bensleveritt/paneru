@@ -12,7 +12,7 @@
 use serde_json::{Value, json};
 
 use crate::ecs::state::PaneruQueryState;
-use crate::platform::WinID;
+use crate::platform::{WinID, WorkspaceId};
 use crate::rpc::error::RpcError;
 
 /// Parsed `paneru://` resource URI for the URIs covered by sub-task 1.
@@ -28,6 +28,10 @@ pub enum ResourceUri {
     Windows,
     /// `paneru://windows/{id}` — single window by id.
     WindowById(WinID),
+    /// `paneru://strip/{workspace_id}` — column structure of a layout strip.
+    Strip(WorkspaceId),
+    /// `paneru://flags/{window_id}` — observable per-window markers.
+    Flags(WinID),
 }
 
 impl ResourceUri {
@@ -42,6 +46,8 @@ impl ResourceUri {
             (Some("workspaces"), Some("active"), None) => Some(Self::ActiveWorkspace),
             (Some("windows"), None, _) => Some(Self::Windows),
             (Some("windows"), Some(id), None) => id.parse::<WinID>().ok().map(Self::WindowById),
+            (Some("strip"), Some(id), None) => id.parse::<WorkspaceId>().ok().map(Self::Strip),
+            (Some("flags"), Some(id), None) => id.parse::<WinID>().ok().map(Self::Flags),
             _ => None,
         }
     }
@@ -82,6 +88,18 @@ pub fn catalog() -> Value {
                 "name": "Window by id",
                 "description": "Single managed window matched by its CoreGraphics window id.",
                 "mimeType": "application/json"
+            },
+            {
+                "uriTemplate": "paneru://strip/{workspace_id}",
+                "name": "Layout strip by workspace id",
+                "description": "Column structure of a layout strip: Single, Stack, Tabs, or Fullscreen.",
+                "mimeType": "application/json"
+            },
+            {
+                "uriTemplate": "paneru://flags/{window_id}",
+                "name": "Window flags",
+                "description": "Observable per-window markers: focused, unmanaged, full_width, native_fullscreen.",
+                "mimeType": "application/json"
             }
         ]
     })
@@ -119,6 +137,11 @@ pub fn slice(uri: &ResourceUri, state: &PaneruQueryState) -> Result<Value, RpcEr
             .find(|window| window.window_id == *id)
             .map(|w| serde_json::to_value(w).unwrap_or(Value::Null))
             .ok_or_else(|| RpcError::resource_not_found(&format!("paneru://windows/{id}"))),
+        // Strip and Flags need live ECS access beyond `PaneruQueryState`. The
+        // dispatcher must branch on these URIs before calling `slice`.
+        ResourceUri::Strip(_) | ResourceUri::Flags(_) => Err(RpcError::internal(
+            "ECS-backed URI dispatched through slice(); use the dispatcher's strip/flags arm",
+        )),
     }
 }
 
@@ -158,12 +181,22 @@ mod tests {
             ResourceUri::parse("paneru://windows/42"),
             Some(ResourceUri::WindowById(42))
         );
+        assert_eq!(
+            ResourceUri::parse("paneru://strip/2"),
+            Some(ResourceUri::Strip(2))
+        );
+        assert_eq!(
+            ResourceUri::parse("paneru://flags/42"),
+            Some(ResourceUri::Flags(42))
+        );
     }
 
     #[test]
     fn rejects_unknown_and_malformed_uris() {
-        assert_eq!(ResourceUri::parse("paneru://flags/1"), None);
+        assert_eq!(ResourceUri::parse("paneru://config"), None);
         assert_eq!(ResourceUri::parse("paneru://windows/nope"), None);
+        assert_eq!(ResourceUri::parse("paneru://strip/nope"), None);
+        assert_eq!(ResourceUri::parse("paneru://flags/nope"), None);
         assert_eq!(ResourceUri::parse("paneru://windows/1/extra"), None);
         assert_eq!(ResourceUri::parse("foo://focus"), None);
         assert_eq!(ResourceUri::parse("paneru://"), None);
