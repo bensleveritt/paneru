@@ -296,6 +296,30 @@ fn resources_read_flags_unknown_window_returns_resource_not_found() {
 }
 
 #[test]
+fn resources_read_displays_returns_array_with_active_flag() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.app.update();
+    let reply = ok(dispatch_with_world(
+        &mut harness,
+        "resources/read",
+        serde_json::json!({ "uri": "paneru://displays" }),
+    ));
+
+    let displays = read_text(reply);
+    let arr = displays.as_array().expect("displays should be an array");
+    assert!(!arr.is_empty(), "at least one display expected");
+    assert_eq!(
+        arr.iter().filter(|d| d["active"] == true).count(),
+        1,
+        "exactly one active display"
+    );
+    let first = &arr[0];
+    assert!(first["id"].is_number());
+    assert!(first["bounds"]["width"].as_i64().unwrap() > 0);
+    assert!(first["bounds"]["height"].as_i64().unwrap() > 0);
+}
+
+#[test]
 fn resources_read_config_returns_resolved_runtime_values() {
     let mut harness = TestHarness::new().with_windows(0);
     harness.app.update();

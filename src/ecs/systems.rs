@@ -1186,6 +1186,7 @@ pub(super) fn rpc_dispatch_system(
     mut exit: MessageWriter<AppExit>,
     workspaces: Query<(&ChildOf, &LayoutStrip, Has<ActiveWorkspaceMarker>)>,
     displays: Query<(&Display, Entity, Has<ActiveDisplayMarker>)>,
+    displays_for_listing: Query<(&Display, Has<ActiveDisplayMarker>)>,
     fullscreen_markers: Query<&NativeFullscreenMarker>,
     windows: Windows,
     apps: Query<&Application>,
@@ -1193,7 +1194,9 @@ pub(super) fn rpc_dispatch_system(
 ) {
     use crate::ecs::state::PaneruQueryState;
     use crate::rpc::resources::{self, ResourceUri};
-    use crate::rpc::schema::{PaneruConfigState, PaneruFlagsState, PaneruStripState};
+    use crate::rpc::schema::{
+        PaneruConfigState, PaneruDisplayState, PaneruFlagsState, PaneruStripState,
+    };
     use crate::rpc::{PROTOCOL_VERSION, RpcError, RpcReply};
 
     for event in messages.read() {
@@ -1259,6 +1262,13 @@ pub(super) fn rpc_dispatch_system(
                             )),
                             None => Err(RpcError::internal("config resource not initialized")),
                         },
+                        Some(ResourceUri::Displays) => Ok(resources::read_response(
+                            uri_str,
+                            serde_json::to_value(PaneruDisplayState::extract_all(
+                                &displays_for_listing,
+                            ))
+                            .unwrap_or(serde_json::Value::Null),
+                        )),
                         Some(parsed) => {
                             let state =
                                 PaneruQueryState::extract(&workspaces, &displays, &windows, &apps);

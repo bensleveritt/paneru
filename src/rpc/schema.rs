@@ -11,12 +11,14 @@ use bevy::ecs::query::Has;
 use bevy::ecs::system::Query;
 use serde::Serialize;
 
+use objc2_core_graphics::CGDirectDisplayID;
+
 use crate::config::Config;
 use crate::config::decorations::BorderRadiusOption;
 use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::params::Windows;
-use crate::ecs::{ActiveWorkspaceMarker, NativeFullscreenMarker, Unmanaged};
-use crate::manager::Application;
+use crate::ecs::{ActiveDisplayMarker, ActiveWorkspaceMarker, NativeFullscreenMarker, Unmanaged};
+use crate::manager::{Application, Display};
 use crate::platform::{WinID, WorkspaceId};
 
 /// Live view of a single managed window inside a strip column. Smaller than
@@ -179,6 +181,47 @@ pub struct PaneruColor {
 pub enum PaneruBorderRadius {
     Auto,
     Value { value: f64 },
+}
+
+/// Live `paneru://displays` document — one entry per known display.
+#[derive(Clone, Debug, Serialize)]
+pub struct PaneruDisplayState {
+    pub id: CGDirectDisplayID,
+    pub active: bool,
+    pub bounds: PaneruRect,
+    pub menubar_height: i32,
+}
+
+#[derive(Clone, Copy, Debug, Serialize)]
+pub struct PaneruRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl PaneruDisplayState {
+    pub fn extract_all(
+        displays: &bevy::ecs::system::Query<(&Display, bevy::ecs::query::Has<ActiveDisplayMarker>)>,
+    ) -> Vec<Self> {
+        displays
+            .iter()
+            .map(|(display, active)| {
+                let bounds = display.bounds();
+                Self {
+                    id: display.id(),
+                    active,
+                    bounds: PaneruRect {
+                        x: bounds.min.x,
+                        y: bounds.min.y,
+                        width: bounds.width(),
+                        height: bounds.height(),
+                    },
+                    menubar_height: display.menubar_height(),
+                }
+            })
+            .collect()
+    }
 }
 
 impl PaneruConfigState {
