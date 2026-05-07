@@ -3,7 +3,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
-use crate::commands::{Command, MouseMove, MoveFocus, Operation};
+use crate::commands::{Command, Direction, MouseMove, MoveFocus, Operation};
 use crate::config::Config;
 use crate::ecs::layout::LayoutStrip;
 use crate::ecs::{ActiveWorkspaceMarker, DockPosition, RefreshWindowSizes, Timeout};
@@ -474,6 +474,42 @@ fn test_wake_refreshes_active_workspace() {
                 refreshed,
                 "wake should mark the active workspace for a window-size refresh"
             );
+        })
+        .run(commands);
+}
+
+/// Regression: `Swap(North/South)` from a `Column::Single` must NOT move the
+/// window to a vertically-arranged neighbouring display. North/South only have
+/// meaning inside a `Column::Stack`. The previous fall-through to
+/// `ToNextDisplay(Follow)` overloaded "swap" with "send window to display
+/// above/below" — two different verbs that deserve different bindings.
+#[test]
+fn test_swap_north_on_single_column_does_not_cross_displace() {
+    let harness = TestHarness::new()
+        .with_display(
+            EXT_DISPLAY_ID,
+            IRect::new(0, -EXT_DISPLAY_HEIGHT, EXT_DISPLAY_WIDTH, 0),
+            vec![EXT_WORKSPACE_ID],
+        )
+        .with_workspace_window(100, EXT_WORKSPACE_ID, |_| {})
+        .with_workspace_window(200, TEST_WORKSPACE_ID, |_| {});
+
+    let commands = vec![
+        // Iteration 0: focus the window on the lower (active) display.
+        Event::WindowFocused { window_id: 200 },
+        // Iteration 1: try to swap-north. Pre-fix this would teleport
+        // window 200 onto the external display. Post-fix it must stay put.
+        Event::Command {
+            command: Command::Window(Operation::Swap(Direction::North)),
+        },
+    ];
+
+    harness
+        .on_iteration(1, |world, _state| {
+            assert_on_workspace!(world, 200, TEST_WORKSPACE_ID);
+            assert_not_on_workspace!(world, 200, EXT_WORKSPACE_ID);
+            assert_on_workspace!(world, 100, EXT_WORKSPACE_ID);
+            assert_not_on_workspace!(world, 100, TEST_WORKSPACE_ID);
         })
         .run(commands);
 }
