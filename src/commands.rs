@@ -323,55 +323,63 @@ fn command_swap_focus(
     let active_strip = active_display.active_strip();
     let mut handler = || {
         let (_, current) = windows.focused()?;
-        let index = active_strip.index_of(current).ok()?;
-        let other_window = get_window_in_direction(direction, current, active_strip)?;
-        let new_index = active_strip.index_of(other_window).ok()?;
-        debug!(
-            "swap {direction:?}: current={current} idx={index}, other={other_window} idx={new_index}, strip_len={}",
-            active_strip.len()
-        );
 
-        if index < new_index {
-            (index..new_index).for_each(|idx| active_strip.swap(idx, idx + 1));
-        } else {
-            (new_index..index)
-                .rev()
-                .for_each(|idx| active_strip.swap(idx, idx + 1));
+        match direction {
+            Direction::North | Direction::South => {
+                // North/South only have meaning inside a `Column::Stack` —
+                // they reorder stack items within the column. For Single,
+                // Tabs, and Fullscreen columns this is a no-op (symmetric
+                // with East/West at the strip edges). No cross-display
+                // fallback: that's a separate verb.
+                let column_index = active_strip.index_of(current).ok()?;
+                let column = active_strip.get_column_mut(column_index)?;
+                let Column::Stack(stack) = column else {
+                    debug!(
+                        "swap {direction:?}: column at {column_index} is not a stack; no-op",
+                    );
+                    return None;
+                };
+                let item_index = stack.iter().position(|item| item.contains(current))?;
+                let target = match direction {
+                    Direction::North => item_index.checked_sub(1)?,
+                    Direction::South => (item_index + 1 < stack.len()).then_some(item_index + 1)?,
+                    _ => unreachable!(),
+                };
+                debug!(
+                    "swap {direction:?}: stack swap items {item_index} <-> {target} (column {column_index})",
+                );
+                stack.swap(item_index, target);
+                Some(current)
+            }
+            Direction::East | Direction::West | Direction::First | Direction::Last => {
+                let index = active_strip.index_of(current).ok()?;
+                let other_window = get_window_in_direction(direction, current, active_strip)?;
+                let new_index = active_strip.index_of(other_window).ok()?;
+                debug!(
+                    "swap {direction:?}: current={current} idx={index}, other={other_window} idx={new_index}, strip_len={}",
+                    active_strip.len()
+                );
+
+                if index < new_index {
+                    (index..new_index).for_each(|idx| active_strip.swap(idx, idx + 1));
+                } else {
+                    (new_index..index)
+                        .rev()
+                        .for_each(|idx| active_strip.swap(idx, idx + 1));
+                }
+                Some(current)
+            }
         }
-        Some(current)
     };
 
     if let Some(window) = handler() {
         reshuffle_around(window, &mut commands);
     } else {
         debug!(
-            "swap {direction:?}: handler returned None (focused={:?}, strip_len={})",
+            "swap {direction:?}: no swap performed (focused={:?}, strip_len={})",
             windows.focused().map(|(_, e)| e),
             active_strip.len()
         );
-    }
-
-    if windows
-        .focused()
-        .and_then(|(_, current)| get_window_in_direction(direction, current, active_strip))
-        .is_none()
-    {
-        // Check if the movement can swap to another display.
-        let bounds = active_display.bounds();
-        let Some(other_display) = active_display.other().next() else {
-            return;
-        };
-        let change_display = match direction {
-            Direction::North => bounds.min.y > other_display.bounds().min.y,
-            Direction::South => bounds.min.y < other_display.bounds().min.y,
-            _ => false,
-        };
-        debug!("swapping window to another display: {change_display}");
-        if change_display {
-            commands.trigger(SendMessageTrigger(Event::Command {
-                command: Command::Window(Operation::ToNextDisplay(MoveFocus::Follow)),
-            }));
-        }
     }
 }
 

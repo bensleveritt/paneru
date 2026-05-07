@@ -5,7 +5,7 @@ use std::time::Duration;
 use bevy::prelude::*;
 use bevy::time::TimeUpdateStrategy;
 
-use crate::commands::{Command, MoveFocus, Operation};
+use crate::commands::{Command, Direction, MoveFocus, Operation};
 use crate::ecs::Timeout;
 use crate::ecs::layout::LayoutStrip;
 use crate::events::Event;
@@ -417,6 +417,71 @@ fn test_init_keeps_windows_on_their_real_displays() {
             // display's vertical bounds (negative y); if init moved it
             // onto the active display the frame would land at y >= 0.
             assert_window_at!(world, 100, ext_origin.x, ext_origin.y);
+        })
+        .run(commands);
+}
+
+/// Regression: `Swap(North/South)` from a `Column::Single` must NOT move the
+/// window to a vertically-arranged neighbouring display. North/South only have
+/// meaning inside a `Column::Stack`. The previous fall-through to
+/// `ToNextDisplay(Follow)` overloaded "swap" with "send window to display
+/// above/below" — two different verbs that deserve different bindings.
+#[test]
+fn test_swap_north_on_single_column_does_not_cross_displace() {
+    let active_display = Arc::new(AtomicU32::new(TEST_DISPLAY_ID));
+
+    let mut harness = TestHarness::new();
+    let mock_app = setup_process(harness.app.world_mut());
+    let internal_queue = harness.internal_queue.clone();
+
+    let eq1 = internal_queue.clone();
+    let eq2 = internal_queue.clone();
+    let app1 = mock_app.clone();
+    let app2 = mock_app;
+    let windows: TestWindowSpawner = Box::new(move |workspace_id| {
+        let origin = Origin::new(0, 0);
+        let size = Size::new(TEST_WINDOW_WIDTH, TEST_WINDOW_HEIGHT);
+        if workspace_id == EXT_WORKSPACE_ID {
+            vec![Window::new(Box::new(MockWindow::new(
+                100,
+                IRect::from_corners(origin, origin + size),
+                eq1.clone(),
+                app1.clone(),
+            )))]
+        } else if workspace_id == TEST_WORKSPACE_ID {
+            vec![Window::new(Box::new(MockWindow::new(
+                200,
+                IRect::from_corners(origin, origin + size),
+                eq2.clone(),
+                app2.clone(),
+            )))]
+        } else {
+            vec![]
+        }
+    });
+
+    let wm = TwoDisplayMock {
+        windows,
+        active_display,
+    };
+    harness = harness.with_wm(wm);
+
+    let commands = vec![
+        // Iteration 0: focus the window on the lower (active) display.
+        Event::WindowFocused { window_id: 200 },
+        // Iteration 1: try to swap-north. Pre-fix this would teleport
+        // window 200 onto the external display. Post-fix it must stay put.
+        Event::Command {
+            command: Command::Window(Operation::Swap(Direction::North)),
+        },
+    ];
+
+    harness
+        .on_iteration(1, |world| {
+            assert_on_workspace!(world, 200, TEST_WORKSPACE_ID);
+            assert_not_on_workspace!(world, 200, EXT_WORKSPACE_ID);
+            assert_on_workspace!(world, 100, EXT_WORKSPACE_ID);
+            assert_not_on_workspace!(world, 100, TEST_WORKSPACE_ID);
         })
         .run(commands);
 }
