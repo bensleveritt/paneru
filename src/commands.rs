@@ -20,7 +20,7 @@ use crate::ecs::params::{ActiveDisplay, ActiveDisplayMut, Windows};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, Bounds, DockPosition, FocusedMarker,
     FullWidthMarker, NativeFullscreenMarker, SelectedVirtualMarker, SendMessageTrigger,
-    SpawnCommandsExt, Timeout, Unmanaged,
+    SpawnCommandsExt, SpawnWindowTrigger, Timeout, Unmanaged,
 };
 use crate::events::Event;
 use crate::manager::{Application, Display, Origin, Size, Window, WindowManager, origin_from};
@@ -876,6 +876,7 @@ fn manage_window(
     mut messages: MessageReader<Event>,
     windows: Windows,
     mut workspaces: Query<(&mut LayoutStrip, Has<ActiveWorkspaceMarker>)>,
+    apps: Query<&Application>,
     mut commands: Commands,
 ) {
     if filter_window_operations(&mut messages, |op| matches!(op, Operation::Manage))
@@ -885,41 +886,62 @@ fn manage_window(
         return;
     }
 
-    let Some((window, entity, unmanaged)) = windows
+    if let Some((window, entity, unmanaged)) = windows
         .focused()
         .and_then(|(_, entity)| windows.get_managed(entity))
-    else {
-        return;
-    };
-    debug!(
-        "window: {} {entity} unmanaged: {}.",
-        window.id(),
-        unmanaged.is_some()
-    );
-    let was_unmanaged = unmanaged.is_some();
-    if let Ok(mut entity_commands) = commands.get_entity(entity) {
-        if was_unmanaged {
-            entity_commands.try_remove::<Unmanaged>();
-        } else {
-            entity_commands.try_insert(Unmanaged::Floating);
+    {
+        debug!(
+            "window: {} {entity} unmanaged: {}.",
+            window.id(),
+            unmanaged.is_some()
+        );
+        let was_unmanaged = unmanaged.is_some();
+        if let Ok(mut entity_commands) = commands.get_entity(entity) {
+            if was_unmanaged {
+                entity_commands.try_remove::<Unmanaged>();
+            } else {
+                entity_commands.try_insert(Unmanaged::Floating);
+            }
         }
+
+        // Going floating -> managed only flips the component. Nothing else in
+        // the pipeline reinserts the window into a strip, so if it had been
+        // stripped of membership (spawn-floating path in window_unmanaged_trigger
+        // strip.removes; orphan rescue in find_orphaned_workspaces despawns the
+        // strip) the toggle is invisible — the window stays where it floated
+        // and the user thinks the keybind is broken. Append to the active
+        // strip and reshuffle so the layout pipeline tiles it.
+        if was_unmanaged
+            && !workspaces.iter().any(|(strip, _)| strip.contains(entity))
+            && let Some(mut strip) = workspaces
+                .iter_mut()
+                .find_map(|(strip, active)| active.then_some(strip))
+        {
+            strip.append(entity);
+            commands.reshuffle_around(entity);
+        }
+        return;
     }
 
-    // Going floating -> managed only flips the component. Nothing else in
-    // the pipeline reinserts the window into a strip, so if it had been
-    // stripped of membership (spawn-floating path in window_unmanaged_trigger
-    // strip.removes; orphan rescue in find_orphaned_workspaces despawns the
-    // strip) the toggle is invisible — the window stays where it floated
-    // and the user thinks the keybind is broken. Append to the active
-    // strip and reshuffle so the layout pipeline tiles it.
-    if was_unmanaged
-        && !workspaces.iter().any(|(strip, _)| strip.contains(entity))
-        && let Some(mut strip) = workspaces
-            .iter_mut()
-            .find_map(|(strip, active)| active.then_some(strip))
-    {
-        strip.append(entity);
-        commands.reshuffle_around(entity);
+    let Some(app) = apps.iter().find(|app| app.is_frontmost()) else {
+        return;
+    };
+    let unknown: Vec<Window> = app
+        .window_list()
+        .into_iter()
+        .filter(|window| windows.find(window.id()).is_none())
+        .collect();
+    if unknown.is_empty() {
+        return;
+    }
+    debug!(
+        "manage: adopting {} unknown window(s) from frontmost app",
+        unknown.len()
+    );
+    let focused_id = app.focused_window_id().ok();
+    commands.trigger(SpawnWindowTrigger(unknown));
+    if let Some(window_id) = focused_id {
+        commands.trigger(SendMessageTrigger(Event::WindowFocused { window_id }));
     }
 }
 
