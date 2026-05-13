@@ -15,8 +15,8 @@ use crate::ecs::layout::{Column, LayoutStrip, StackItem};
 use crate::ecs::params::{ActiveDisplay, ActiveDisplayMut, Windows};
 use crate::ecs::{
     ActiveDisplayMarker, ActiveWorkspaceMarker, FocusFollowsMouse, FocusedMarker, FullWidthMarker,
-    NativeFullscreenMarker, SelectedVirtualMarker, SendMessageTrigger, Unmanaged, WMEventTrigger,
-    focus_entity, reposition_entity, reshuffle_around, resize_entity,
+    NativeFullscreenMarker, SelectedVirtualMarker, SendMessageTrigger, SpawnWindowTrigger,
+    Unmanaged, WMEventTrigger, focus_entity, reposition_entity, reshuffle_around, resize_entity,
 };
 use crate::events::Event;
 use crate::manager::{Application, Display, Origin, Size, Window, WindowManager, origin_to};
@@ -600,7 +600,12 @@ fn full_width_window(
 /// * `windows` - A mutable query for `Window` components, their `Entity`, and whether they have the `Unmanaged` marker.
 /// * `commands` - Bevy commands to modify entities.
 #[allow(clippy::needless_pass_by_value)]
-fn manage_window(mut messages: MessageReader<Event>, windows: Windows, mut commands: Commands) {
+fn manage_window(
+    mut messages: MessageReader<Event>,
+    windows: Windows,
+    apps: Query<&Application>,
+    mut commands: Commands,
+) {
     if filter_window_operations(&mut messages, |op| matches!(op, Operation::Manage))
         .next()
         .is_none()
@@ -608,21 +613,42 @@ fn manage_window(mut messages: MessageReader<Event>, windows: Windows, mut comma
         return;
     }
 
-    let Some((window, entity, unmanaged)) = windows
+    if let Some((window, entity, unmanaged)) = windows
         .focused()
         .and_then(|(_, entity)| windows.get_managed(entity))
-    else {
+    {
+        debug!(
+            "window: {} {entity} unmanaged: {}.",
+            window.id(),
+            unmanaged.is_some()
+        );
+        if unmanaged.is_some() {
+            commands.entity(entity).try_remove::<Unmanaged>();
+        } else {
+            commands.entity(entity).try_insert(Unmanaged::Floating);
+        }
+        return;
+    }
+
+    let Some(app) = apps.iter().find(|app| app.is_frontmost()) else {
         return;
     };
+    let unknown: Vec<Window> = app
+        .window_list()
+        .into_iter()
+        .filter(|window| windows.find(window.id()).is_none())
+        .collect();
+    if unknown.is_empty() {
+        return;
+    }
     debug!(
-        "window: {} {entity} unmanaged: {}.",
-        window.id(),
-        unmanaged.is_some()
+        "manage: adopting {} unknown window(s) from frontmost app",
+        unknown.len()
     );
-    if unmanaged.is_some() {
-        commands.entity(entity).try_remove::<Unmanaged>();
-    } else {
-        commands.entity(entity).try_insert(Unmanaged::Floating);
+    let focused_id = app.focused_window_id().ok();
+    commands.trigger(SpawnWindowTrigger(unknown));
+    if let Some(window_id) = focused_id {
+        commands.trigger(WMEventTrigger(Event::WindowFocused { window_id }));
     }
 }
 
