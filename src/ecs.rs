@@ -546,6 +546,12 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
 
     let mut app = BevyApp::new();
 
+    // A window can be destroyed (entity despawned) before a deferred command
+    // targeting it applies — an inherently benign macOS race. Bevy's default
+    // handler `panic`s on the resulting command error, killing the whole WM;
+    // downgrade to a logged warning instead so it keeps running.
+    app.set_error_handler(bevy::ecs::error::warn);
+
     app.add_plugins(MinimalPlugins)
         .init_resource::<Messages<Event>>()
         .insert_resource(Time::<Virtual>::from_max_delta(Duration::from_secs(10)))
