@@ -162,11 +162,15 @@ impl PlatformCallbacks {
     /// # Arguments
     ///
     /// * `events` - An `EventSender` to be used by all platform callbacks.
+    /// * `workspace_observer` - The `WorkspaceObserver` shared with the window manager.
     ///
     /// # Returns
     ///
     /// `Ok(std::pin::Pin<Box<Self>>)` if the instance is created successfully, otherwise `Err(Error)`.
-    pub fn new(events: EventSender) -> Pin<Box<Self>> {
+    pub fn new(
+        events: EventSender,
+        workspace_observer: Retained<WorkspaceObserver>,
+    ) -> Pin<Box<Self>> {
         // This is required to receive some Cocoa notifications into Carbon code, like
         // NSWorkspaceActiveSpaceDidChangeNotification and
         // NSWorkspaceActiveDisplayDidChangeNotification
@@ -177,7 +181,6 @@ impl PlatformCallbacks {
         cocoa_app.finishLaunching();
         NSApplication::load();
 
-        let workspace_observer = WorkspaceObserver::new(events.clone());
         Box::pin(PlatformCallbacks {
             main_thread_marker,
             cocoa_app,

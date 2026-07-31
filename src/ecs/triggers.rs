@@ -9,6 +9,7 @@ use bevy::math::IRect;
 use notify::event::{DataChange, MetadataKind, ModifyKind};
 use notify::{EventKind, Watcher};
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::time::Duration;
 use tracing::{Level, debug, error, info, instrument, trace, warn};
 
@@ -54,7 +55,7 @@ fn update_passthrough(window: &Window, app: &Application, config: &Config) {
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn front_switched_trigger(
     mut messages: MessageReader<Event>,
-    processes: Query<(&BProcess, &Children)>,
+    processes: Query<(&BProcess, Option<&Children>)>,
     applications: Query<&Application>,
     window_manager: Res<WindowManager>,
     mut config: GlobalState,
@@ -69,7 +70,14 @@ pub(super) fn front_switched_trigger(
         let Some((BProcess(process), children)) =
             processes.iter().find(|process| &process.0.psn() == psn)
         else {
-            error!("Unable to find process with PSN {psn:?}");
+            // Untracked process — application_event_trigger adopts it from the
+            // same event, so this front switch is simply early.
+            debug!("Front switch from untracked process with PSN {psn:?}.");
+            continue;
+        };
+
+        let Some(children) = children else {
+            debug!("Process '{}' is still initializing.", process.name());
             continue;
         };
 
@@ -370,33 +378,53 @@ pub(super) fn mission_control_trigger(
 ///
 /// * `trigger` - The Bevy event trigger containing the application event.
 /// * `processes` - A query for all processes.
+/// * `window_manager` - The `WindowManager` resource, used to adopt untracked processes.
 /// * `commands` - Bevy commands to spawn or despawn entities.
 #[allow(clippy::needless_pass_by_value)]
 pub(super) fn application_event_trigger(
     mut messages: MessageReader<Event>,
     processes: Query<(&BProcess, Entity)>,
+    window_manager: Res<WindowManager>,
     mut commands: Commands,
 ) {
-    const PROCESS_READY_TIMEOUT_SEC: u64 = 5;
+    fn track_process(process: BProcess, commands: &mut Commands) {
+        const PROCESS_READY_TIMEOUT_SEC: u64 = 5;
+        let timeout = Timeout::new(
+            Duration::from_secs(PROCESS_READY_TIMEOUT_SEC),
+            Some(format!(
+                "Process '{}' did not become ready in {PROCESS_READY_TIMEOUT_SEC}s.",
+                process.name()
+            )),
+            commands,
+        );
+        commands.spawn((FreshMarker, timeout, process));
+    }
+
     let find_process = |psn| {
         processes
             .iter()
             .find(|(BProcess(process), _)| process.psn() == psn)
     };
+    // Spawns are deferred, so the query can not see a process tracked earlier in
+    // this same batch of events.
+    let mut tracked = HashSet::new();
 
     for event in messages.read() {
         match event {
             Event::ApplicationLaunched { psn, observer } if find_process(*psn).is_none() => {
-                let process: BProcess = Process::new(psn, observer.clone()).into();
-                let timeout = Timeout::new(
-                    Duration::from_secs(PROCESS_READY_TIMEOUT_SEC),
-                    Some(format!(
-                        "Process '{}' did not become ready in {PROCESS_READY_TIMEOUT_SEC}s.",
-                        process.name()
-                    )),
-                    &mut commands,
-                );
-                commands.spawn((FreshMarker, timeout, process));
+                if tracked.insert(*psn) {
+                    track_process(Process::new(psn, observer.clone()).into(), &mut commands);
+                }
+            }
+
+            // A front switch proves the application is alive, frontmost and observable.
+            // When its process is untracked it was dropped while still starting up —
+            // nothing announces it a second time, so adopt it here.
+            Event::ApplicationFrontSwitched { psn } if find_process(*psn).is_none() => {
+                if tracked.insert(*psn) {
+                    info!("Adopting untracked process with PSN {psn:?}.");
+                    track_process(window_manager.new_process(*psn), &mut commands);
+                }
             }
 
             Event::ApplicationTerminated { psn } => {

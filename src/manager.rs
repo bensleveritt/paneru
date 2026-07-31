@@ -5,6 +5,7 @@ use core::ptr::NonNull;
 use derive_more::{DerefMut, with_trait::Deref};
 use mockall::automock;
 use notify::{RecursiveMode, Watcher};
+use objc2::rc::Retained;
 use objc2_core_foundation::{
     CFArray, CFDictionary, CFMutableData, CFNumber, CFNumberType, CFRetained, CFString, CFType,
     CGPoint, CGRect, CGSize, kCFBooleanTrue,
@@ -21,10 +22,11 @@ use std::time::Duration;
 use stdext::function_name;
 use tracing::{Level, debug, error, instrument, trace, warn};
 
+use crate::ecs::BProcess;
 use crate::errors::{Error, Result};
 use crate::events::{Event, EventSender};
 use crate::manager::skylight::SLSSetWindowListBrightness;
-use crate::platform::{ConnID, Pid, ProcessSerialNumber, WinID, WorkspaceId};
+use crate::platform::{ConnID, Pid, ProcessSerialNumber, WinID, WorkspaceId, WorkspaceObserver};
 use crate::util::{AXUIWrapper, MacResult, create_array, symlink_target};
 use app::ApplicationOS;
 pub use app::{Application, ApplicationApi};
@@ -86,6 +88,16 @@ pub trait WindowManagerApi: Send + Sync {
     ///
     /// `Ok(Application)` if the application is successfully created, otherwise `Err(Error)`.
     fn new_application(&self, process: &dyn ProcessApi) -> Result<Application>;
+    /// Creates a process handle for a process which is not tracked yet.
+    ///
+    /// # Arguments
+    ///
+    /// * `psn` - The `ProcessSerialNumber` of the process.
+    ///
+    /// # Returns
+    ///
+    /// A `BProcess` component ready to be spawned into the world.
+    fn new_process(&self, psn: ProcessSerialNumber) -> BProcess;
     /// Retrieves a list of window IDs associated with a parent window.
     ///
     /// # Arguments
@@ -192,6 +204,7 @@ pub struct WindowManager(pub Box<dyn WindowManagerApi>);
 pub struct WindowManagerOS {
     main_cid: ConnID,
     event_sender: EventSender,
+    workspace_observer: Retained<WorkspaceObserver>,
 }
 
 impl WindowManagerOS {
@@ -201,17 +214,19 @@ impl WindowManagerOS {
     /// # Arguments
     ///
     /// * `event_sender` - The `EventSender` to dispatch events from the window manager.
+    /// * `workspace_observer` - The `WorkspaceObserver` which receives process KVO callbacks.
     ///
     /// # Returns
     ///
     /// A new `WindowManagerOS` instance.
-    pub fn new(event_sender: EventSender) -> Self {
+    pub fn new(event_sender: EventSender, workspace_observer: Retained<WorkspaceObserver>) -> Self {
         let main_cid = unsafe { SLSMainConnectionID() };
         debug!("My connection id: {main_cid}");
 
         Self {
             main_cid,
             event_sender,
+            workspace_observer,
         }
     }
 
@@ -317,6 +332,10 @@ impl WindowManagerApi for WindowManagerOS {
         let connection = self.connection_for_process(process.psn());
         ApplicationOS::new(connection, process, &self.event_sender)
             .map(|app| Application::new(Box::new(app)))
+    }
+
+    fn new_process(&self, psn: ProcessSerialNumber) -> BProcess {
+        Process::new(&psn, self.workspace_observer.clone()).into()
     }
 
     /// Returns child windows of the main window.

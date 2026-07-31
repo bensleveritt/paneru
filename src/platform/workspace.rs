@@ -220,7 +220,7 @@ impl WorkspaceObserver {
     /// # Returns
     ///
     /// A `Retained<Self>` containing the new `WorkspaceObserver` instance.
-    pub(super) fn new(events: EventSender) -> Retained<Self> {
+    pub fn new(events: EventSender) -> Retained<Self> {
         // Initialize instance variables.
         let this = Self::alloc().set_ivars(Ivars { events });
         // Call `NSObject`'s `init` method.

@@ -6,6 +6,7 @@ use objc2_core_foundation::CGPoint;
 use objc2_core_graphics::CGDirectDisplayID;
 use stdext::prelude::RwLockExt;
 
+use crate::ecs::BProcess;
 use crate::errors::Error;
 use crate::events::Event;
 use crate::manager::app::MockApplicationApi;
@@ -535,6 +536,18 @@ impl MockState {
                 .and_then(|a| a.connection)
         });
 
+        let s = self.clone();
+        ma.expect_window_list().returning(move || {
+            let ids = s
+                .inner
+                .force_read()
+                .windows
+                .values()
+                .filter_map(|w| (w.pid == pid).then_some(w.id))
+                .collect::<Vec<_>>();
+            ids.into_iter().map(|id| s.create_window(id)).collect()
+        });
+
         ma.expect_observe().returning(|| Ok(true));
         ma.expect_observe_window().returning(|_| Ok(true));
         ma.expect_unobserve_window().return_const(());
@@ -626,6 +639,14 @@ impl MockState {
         let s = self.clone();
         wm.expect_cursor_position()
             .returning(move || Some(origin_to(s.inner.force_read().cursor_position)));
+
+        let s = self.clone();
+        wm.expect_new_application()
+            .returning(move |process| Ok(s.create_application(process.pid())));
+
+        let s = self.clone();
+        wm.expect_new_process()
+            .returning(move |psn| BProcess(Box::new(s.create_process(psn.low.cast_signed()))));
 
         wm.expect_get_associated_windows().return_const(vec![]);
         wm.expect_find_window_at_point().return_const(Ok(0));

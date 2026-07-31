@@ -2,6 +2,7 @@ mod display;
 mod harness;
 mod interaction;
 mod mocks;
+mod process_adoption;
 mod rpc_dispatch;
 mod rpc_resources;
 mod rpc_tools;

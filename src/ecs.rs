@@ -35,7 +35,7 @@ use crate::manager::{
 };
 use crate::menubar::MenuBarManager;
 use crate::overlay::{FlashMessageManager, OverlayManager};
-use crate::platform::{Modifiers, PlatformCallbacks, WinID, WorkspaceId};
+use crate::platform::{Modifiers, PlatformCallbacks, WinID, WorkspaceId, WorkspaceObserver};
 
 pub mod display;
 pub mod focus;
@@ -541,7 +541,11 @@ impl SpawnCommandsExt for Commands<'_, '_> {
 }
 
 pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<BevyApp> {
-    let window_manager: Box<dyn WindowManagerApi> = Box::new(WindowManagerOS::new(sender.clone()));
+    let workspace_observer = WorkspaceObserver::new(sender.clone());
+    let window_manager: Box<dyn WindowManagerApi> = Box::new(WindowManagerOS::new(
+        sender.clone(),
+        workspace_observer.clone(),
+    ));
     let watcher = window_manager.setup_config_watcher(CONFIGURATION_FILE.as_path())?;
 
     let mut app = BevyApp::new();
@@ -573,7 +577,7 @@ pub fn setup_bevy_app(sender: EventSender, receiver: Receiver<Event>) -> Result<
         .add_plugins(display::DisplayEventsPlugin)
         .add_plugins((register_triggers, register_systems, register_commands));
 
-    let mut platform_callbacks = PlatformCallbacks::new(sender);
+    let mut platform_callbacks = PlatformCallbacks::new(sender, workspace_observer);
     platform_callbacks.setup_handlers()?;
     let mtm = platform_callbacks.main_thread_marker;
     let overlay_manager = OverlayManager::new(mtm);
