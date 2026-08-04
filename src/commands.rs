@@ -633,9 +633,7 @@ fn command_swap_focus(
                 let column_index = active_strip.index_of(current).ok()?;
                 let column = active_strip.get_column_mut(column_index)?;
                 let Column::Stack(stack) = column else {
-                    debug!(
-                        "swap {direction:?}: column at {column_index} is not a stack; no-op",
-                    );
+                    debug!("swap {direction:?}: column at {column_index} is not a stack; no-op",);
                     return None;
                 };
                 let item_index = stack.iter().position(|item| item.contains(current))?;

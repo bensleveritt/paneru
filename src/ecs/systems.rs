@@ -1247,7 +1247,8 @@ pub(super) fn rpc_dispatch_system(
                                 .map(|state| {
                                     resources::read_response(
                                         uri_str,
-                                        serde_json::to_value(&state).unwrap_or(serde_json::Value::Null),
+                                        serde_json::to_value(&state)
+                                            .unwrap_or(serde_json::Value::Null),
                                     )
                                 })
                                 .ok_or_else(|| RpcError::resource_not_found(uri_str))
@@ -1257,7 +1258,8 @@ pub(super) fn rpc_dispatch_system(
                                 .map(|state| {
                                     resources::read_response(
                                         uri_str,
-                                        serde_json::to_value(&state).unwrap_or(serde_json::Value::Null),
+                                        serde_json::to_value(&state)
+                                            .unwrap_or(serde_json::Value::Null),
                                     )
                                 })
                                 .ok_or_else(|| RpcError::resource_not_found(uri_str))

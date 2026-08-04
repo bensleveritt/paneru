@@ -60,10 +60,7 @@ fn resources_list_returns_catalog() {
     let resources = value["resources"]
         .as_array()
         .expect("resources array present");
-    let uris: Vec<&str> = resources
-        .iter()
-        .filter_map(|r| r["uri"].as_str())
-        .collect();
+    let uris: Vec<&str> = resources.iter().filter_map(|r| r["uri"].as_str()).collect();
     assert!(uris.contains(&"paneru://focus"));
     assert!(uris.contains(&"paneru://workspaces"));
     assert!(uris.contains(&"paneru://workspaces/active"));
@@ -89,10 +86,7 @@ fn resources_read_focus_returns_active_state() {
         serde_json::json!({ "uri": "paneru://focus" }),
     ));
 
-    assert_eq!(
-        reply["contents"][0]["uri"].as_str(),
-        Some("paneru://focus")
-    );
+    assert_eq!(reply["contents"][0]["uri"].as_str(), Some("paneru://focus"));
     let active = read_text(reply);
     assert_eq!(active["focused_window_id"], 0);
     assert_eq!(active["focused_bundle_id"], "test");
@@ -110,7 +104,9 @@ fn resources_read_workspaces_returns_array() {
     ));
 
     let workspaces = read_text(reply);
-    let arr = workspaces.as_array().expect("workspaces should be an array");
+    let arr = workspaces
+        .as_array()
+        .expect("workspaces should be an array");
     assert!(!arr.is_empty(), "at least one workspace expected");
     assert!(
         arr.iter().any(|w| w["active"] == true),
@@ -230,10 +226,7 @@ fn resources_read_strip_returns_columns_for_workspace() {
     assert_eq!(strip["active"], true);
     let columns = strip["columns"].as_array().expect("columns array");
     assert_eq!(columns.len(), 2, "two single-window columns expected");
-    let kinds: Vec<&str> = columns
-        .iter()
-        .filter_map(|c| c["kind"].as_str())
-        .collect();
+    let kinds: Vec<&str> = columns.iter().filter_map(|c| c["kind"].as_str()).collect();
     assert_eq!(kinds, vec!["single", "single"]);
     assert!(
         columns.iter().any(|c| c["window"]["focused"] == true),

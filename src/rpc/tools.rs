@@ -152,9 +152,9 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Command, RpcError> {
         "window.center" => Ok(Command::Window(Operation::Center)),
         "window.resize" => Ok(Command::Window(Operation::Resize(parse_resize(args)?))),
         "window.fullwidth" => Ok(Command::Window(Operation::FullWidth)),
-        "window.next_display" => Ok(Command::Window(Operation::ToNextDisplay(
-            parse_follow(args, true),
-        ))),
+        "window.next_display" => Ok(Command::Window(Operation::ToNextDisplay(parse_follow(
+            args, true,
+        )))),
         "window.equalize" => Ok(Command::Window(Operation::Equalize)),
         "window.manage" => Ok(Command::Window(Operation::Manage)),
         "window.stack" => {
