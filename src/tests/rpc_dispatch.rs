@@ -10,8 +10,8 @@ use std::time::Duration;
 use bevy::prelude::*;
 
 use crate::events::Event;
-use crate::rpc::{MCP_PROTOCOL_VERSION, PROTOCOL_VERSION, RpcReply};
 use crate::rpc::error::{INTERNAL_ERROR, METHOD_NOT_FOUND};
+use crate::rpc::{MCP_PROTOCOL_VERSION, PROTOCOL_VERSION, RpcReply};
 use crate::tests::harness::TestHarness;
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(2);
@@ -119,7 +119,10 @@ fn server_shutdown_sends_appexit_and_acks() {
 
     let exit_messages = harness.app.world().resource::<Messages<AppExit>>();
     assert!(
-        exit_messages.iter_current_update_messages().next().is_some(),
+        exit_messages
+            .iter_current_update_messages()
+            .next()
+            .is_some(),
         "server.shutdown should write AppExit"
     );
 }

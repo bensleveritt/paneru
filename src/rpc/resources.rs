@@ -196,7 +196,10 @@ mod tests {
 
     #[test]
     fn parses_known_uris() {
-        assert_eq!(ResourceUri::parse("paneru://focus"), Some(ResourceUri::Focus));
+        assert_eq!(
+            ResourceUri::parse("paneru://focus"),
+            Some(ResourceUri::Focus)
+        );
         assert_eq!(
             ResourceUri::parse("paneru://workspaces"),
             Some(ResourceUri::Workspaces)
