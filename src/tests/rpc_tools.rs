@@ -106,14 +106,55 @@ fn tools_call_workspace_send_to_with_follow_default() {
         "tools/call",
         serde_json::json!({
             "name": "workspace.send_to",
-            "arguments": { "index": 3 },
+            "arguments": { "number": 3 },
         }),
     ));
 
     match last_command(&mut harness) {
-        Some(Command::Window(Operation::VirtualMoveNumber(3, MoveFocus::Follow))) => {}
-        other => panic!("expected VirtualMoveNumber(3, Follow), got {other:?}"),
+        Some(Command::Window(Operation::VirtualMoveNumber(2, MoveFocus::Follow))) => {}
+        other => panic!("expected VirtualMoveNumber(2, Follow), got {other:?}"),
     }
+}
+
+#[test]
+fn tools_call_workspace_switch_to_converts_number_to_zero_based_index() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.app.update();
+    let _ = ok(dispatch(
+        &mut harness,
+        "tools/call",
+        serde_json::json!({
+            "name": "workspace.switch_to",
+            "arguments": { "number": 1 },
+        }),
+    ));
+
+    match last_command(&mut harness) {
+        Some(Command::Window(Operation::VirtualNumber(0))) => {}
+        other => panic!("expected VirtualNumber(0), got {other:?}"),
+    }
+}
+
+#[test]
+fn tools_call_workspace_switch_to_rejects_zero_and_queues_nothing() {
+    let mut harness = TestHarness::new().with_windows(1);
+    harness.app.update();
+    let reply = dispatch(
+        &mut harness,
+        "tools/call",
+        serde_json::json!({
+            "name": "workspace.switch_to",
+            "arguments": { "number": 0 },
+        }),
+    );
+    let RpcReply::Err(err) = reply else {
+        panic!("expected error reply");
+    };
+    assert_eq!(err.code, INVALID_PARAMS);
+    assert!(
+        last_command(&mut harness).is_none(),
+        "a rejected call must not queue a command"
+    );
 }
 
 #[test]

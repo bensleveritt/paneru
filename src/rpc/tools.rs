@@ -27,9 +27,9 @@ pub fn catalog() -> Value {
             tool("window.stack", "Stack the focused window with the previous column, or unstack.", stack_schema()),
             tool("window.snap", "Resize and reposition the focused window to fit the visible viewport.", empty_schema()),
             tool("workspace.switch", "Cyclically switch the active virtual workspace by direction.", direction_schema()),
-            tool("workspace.switch_to", "Switch to a virtual workspace by zero-based index.", number_schema("index")),
+            tool("workspace.switch_to", "Switch to a virtual workspace by its 1-based number.", workspace_number_schema()),
             tool("workspace.send", "Move the focused window to a virtual workspace by direction.", direction_with_follow_schema()),
-            tool("workspace.send_to", "Move the focused window to a virtual workspace by zero-based index.", number_with_follow_schema("index")),
+            tool("workspace.send_to", "Move the focused window to a virtual workspace by its 1-based number.", workspace_number_with_follow_schema()),
             tool("mouse.next_display", "Move the mouse pointer to the next available display.", empty_schema()),
             tool("system.print_state", "Print paneru's full internal state to the daemon log.", empty_schema()),
             tool("system.quit", "Request paneru to exit.", empty_schema()),
@@ -95,14 +95,22 @@ fn stack_schema() -> Value {
     })
 }
 
-fn number_schema(field: &str) -> Value {
+fn workspace_number_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            field: { "type": "integer", "minimum": 0 },
+            "number": workspace_number_property(),
         },
-        "required": [field],
+        "required": ["number"],
         "additionalProperties": false,
+    })
+}
+
+fn workspace_number_property() -> Value {
+    json!({
+        "type": "integer",
+        "minimum": 1,
+        "description": "1-based virtual workspace number, matching 'virtual_workspace_number' on the read surface. The first workspace is 1.",
     })
 }
 
@@ -121,14 +129,14 @@ fn direction_with_follow_schema() -> Value {
     })
 }
 
-fn number_with_follow_schema(field: &str) -> Value {
+fn workspace_number_with_follow_schema() -> Value {
     json!({
         "type": "object",
         "properties": {
-            field: { "type": "integer", "minimum": 0 },
+            "number": workspace_number_property(),
             "follow": { "type": "boolean", "default": true },
         },
-        "required": [field],
+        "required": ["number"],
         "additionalProperties": false,
     })
 }
@@ -158,15 +166,15 @@ pub fn parse_call(name: &str, args: &Value) -> Result<Command, RpcError> {
         }
         "window.snap" => Ok(Command::Window(Operation::Snap)),
         "workspace.switch" => Ok(Command::Window(Operation::Virtual(parse_direction(args)?))),
-        "workspace.switch_to" => Ok(Command::Window(Operation::VirtualNumber(parse_index(
-            args, "index",
-        )?))),
+        "workspace.switch_to" => Ok(Command::Window(Operation::VirtualNumber(
+            parse_workspace_number(args)?,
+        ))),
         "workspace.send" => Ok(Command::Window(Operation::VirtualMove(
             parse_direction(args)?,
             parse_follow(args, true),
         ))),
         "workspace.send_to" => Ok(Command::Window(Operation::VirtualMoveNumber(
-            parse_index(args, "index")?,
+            parse_workspace_number(args)?,
             parse_follow(args, true),
         ))),
         "mouse.next_display" => Ok(Command::Mouse(MouseMove::ToNextDisplay)),
@@ -224,16 +232,17 @@ fn parse_follow(args: &Value, default: bool) -> MoveFocus {
     }
 }
 
-fn parse_index(args: &Value, field: &str) -> Result<u32, RpcError> {
-    match args.get(field).and_then(Value::as_u64) {
-        Some(n) if n <= u64::from(u32::MAX) => Ok(n as u32),
-        Some(_) => Err(RpcError::invalid_params(format!(
-            "{field} exceeds u32 range"
-        ))),
-        None => Err(RpcError::invalid_params(format!(
-            "missing or non-integer '{field}'"
-        ))),
+fn parse_workspace_number(args: &Value) -> Result<u32, RpcError> {
+    let Some(number) = args.get("number").and_then(Value::as_u64) else {
+        return Err(RpcError::invalid_params("missing or non-integer 'number'"));
+    };
+    if number == 0 {
+        return Err(RpcError::invalid_params(
+            "'number' is 1-based; the first virtual workspace is 1",
+        ));
     }
+    u32::try_from(number - 1)
+        .map_err(|_| RpcError::invalid_params("'number' exceeds the supported range"))
 }
 
 #[cfg(test)]
@@ -262,8 +271,61 @@ mod tests {
     }
 
     #[test]
+    fn parse_call_workspace_switch_to_first_workspace_is_index_zero() {
+        let cmd = parse_call("workspace.switch_to", &json!({ "number": 1 })).unwrap();
+        match cmd {
+            Command::Window(Operation::VirtualNumber(0)) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_call_workspace_switch_to_converts_to_zero_based() {
+        let cmd = parse_call("workspace.switch_to", &json!({ "number": 3 })).unwrap();
+        match cmd {
+            Command::Window(Operation::VirtualNumber(2)) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parse_call_workspace_switch_to_rejects_zero() {
+        let err = parse_call("workspace.switch_to", &json!({ "number": 0 })).unwrap_err();
+        assert_eq!(err.code, crate::rpc::error::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn parse_call_workspace_switch_to_rejects_the_old_index_argument() {
+        let err = parse_call("workspace.switch_to", &json!({ "index": 2 })).unwrap_err();
+        assert_eq!(err.code, crate::rpc::error::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn parse_call_workspace_number_rejects_values_above_u32() {
+        let err = parse_call(
+            "workspace.switch_to",
+            &json!({ "number": u64::from(u32::MAX) + 2 }),
+        )
+        .unwrap_err();
+        assert_eq!(err.code, crate::rpc::error::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn parse_call_workspace_number_accepts_the_highest_representable_workspace() {
+        let cmd = parse_call(
+            "workspace.switch_to",
+            &json!({ "number": u64::from(u32::MAX) + 1 }),
+        )
+        .unwrap();
+        match cmd {
+            Command::Window(Operation::VirtualNumber(index)) => assert_eq!(index, u32::MAX),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
     fn parse_call_workspace_send_to_with_follow_default() {
-        let cmd = parse_call("workspace.send_to", &json!({ "index": 2 })).unwrap();
+        let cmd = parse_call("workspace.send_to", &json!({ "number": 3 })).unwrap();
         match cmd {
             Command::Window(Operation::VirtualMoveNumber(2, MoveFocus::Follow)) => {}
             other => panic!("unexpected: {other:?}"),
@@ -274,13 +336,25 @@ mod tests {
     fn parse_call_workspace_send_to_explicit_no_follow() {
         let cmd = parse_call(
             "workspace.send_to",
-            &json!({ "index": 2, "follow": false }),
+            &json!({ "number": 3, "follow": false }),
         )
         .unwrap();
         match cmd {
             Command::Window(Operation::VirtualMoveNumber(2, MoveFocus::Stay)) => {}
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn parse_call_workspace_send_to_rejects_zero() {
+        let err = parse_call("workspace.send_to", &json!({ "number": 0 })).unwrap_err();
+        assert_eq!(err.code, crate::rpc::error::INVALID_PARAMS);
+    }
+
+    #[test]
+    fn parse_call_workspace_send_to_rejects_the_old_index_argument() {
+        let err = parse_call("workspace.send_to", &json!({ "index": 2 })).unwrap_err();
+        assert_eq!(err.code, crate::rpc::error::INVALID_PARAMS);
     }
 
     #[test]
@@ -292,5 +366,23 @@ mod tests {
         assert!(names.contains(&"workspace.send_to"));
         assert!(names.contains(&"system.quit"));
         assert_eq!(tools.len(), 17);
+    }
+
+    #[test]
+    fn workspace_tools_declare_a_one_based_number_argument() {
+        let cat = catalog();
+        let tools = cat["tools"].as_array().unwrap();
+        for name in ["workspace.switch_to", "workspace.send_to"] {
+            let schema = &tools
+                .iter()
+                .find(|t| t["name"] == name)
+                .unwrap_or_else(|| panic!("{name} missing from catalog"))["inputSchema"];
+            assert_eq!(schema["properties"]["number"]["minimum"], 1, "{name}");
+            assert!(
+                schema["properties"].get("index").is_none(),
+                "{name} must not accept 'index'"
+            );
+            assert_eq!(schema["required"][0], "number", "{name}");
+        }
     }
 }

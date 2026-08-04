@@ -129,9 +129,9 @@ implemented in this revision; for live status-bar integrations use the legacy
 | `window.stack` | `{ stacked: bool }` | Stack with previous column / unstack. |
 | `window.snap` | `{}` | Resize/reposition into the visible viewport. |
 | `workspace.switch` | `{ direction }` | Cycle virtual workspaces. |
-| `workspace.switch_to` | `{ index }` | Switch by zero-based index. |
+| `workspace.switch_to` | `{ number }` | Switch by 1-based workspace number. |
 | `workspace.send` | `{ direction, follow?: bool }` | Move focused window to a workspace by direction. |
-| `workspace.send_to` | `{ index, follow?: bool }` | Move focused window to a workspace by index. |
+| `workspace.send_to` | `{ number, follow?: bool }` | Move focused window to a workspace by 1-based number. |
 | `mouse.next_display` | `{}` | Move pointer to next display. |
 | `system.print_state` | `{}` | Dump full daemon state to its log. |
 | `system.quit` | `{}` | Request daemon shutdown. |
@@ -140,12 +140,28 @@ implemented in this revision; for live status-bar integrations use the legacy
 
 `follow` defaults to `true` (keeps focus on the moved window).
 
+#### Index base convention
+
+Two numbering bases appear in this API, and the field name tells you which:
+
+- A field named `*_number` — `workspace.switch_to`'s and `workspace.send_to`'s
+  `number`, and `virtual_workspace_number` on `paneru://focus` and the
+  `subscribe` stream — is **1-based**. The first virtual workspace is `1`.
+- A field named `*_index` — such as `virtual_index` on
+  `paneru://strip/{workspace_id}` — is **0-based**, matching paneru's internal
+  representation.
+
+A workspace number read from `paneru://focus` can therefore be passed straight
+back into `workspace.switch_to` without adjustment.
+
 ### Errors
 
 - Missing `name` → `-32602 Invalid params`.
 - Unknown tool name → `-32601 Method not found`.
 - Bad enum value or missing required arg → `-32602 Invalid params` with `data`
   describing the offending input.
+- A workspace `number` below `1` → `-32602 Invalid params`. The argument is
+  1-based, so `0` is never valid.
 
 ## Error code registry
 
