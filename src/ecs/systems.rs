@@ -15,7 +15,7 @@ use objc2_foundation::NSPoint;
 use std::collections::HashSet;
 use std::pin::Pin;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{Level, debug, error, info, instrument, trace, warn};
 
 use super::{
@@ -37,12 +37,14 @@ use crate::manager::{
     Application, Display, Process, Window, WindowManager, WindowOS, bruteforce_windows,
 };
 use crate::overlay::{FlashMessageManager, OverlayManager};
+use crate::platform::input::TapHealth;
 use crate::platform::{PlatformCallbacks, WinID};
 
 const ANIAMTE_SNAP_THRESHOLD: f32 = 5.0;
 const LOOP_MAX_TIMEOUT_FRAME_ACTIVE_MS: u32 = 16;
 const LOOP_MAX_TIMEOUT_LOWPOWER_MS: u32 = 500;
 const LOOP_MAX_TIMEOUT_MS: u32 = 50;
+const TAP_HEALTH_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 const LOOP_TIMEOUT_STEP: u32 = 1;
 
 /// Gathers all present displays and spawns them as entities in the Bevy world.
@@ -548,6 +550,7 @@ pub(super) fn pump_events(
     scrolling: Query<(), With<Scrolling>>,
     flash_messages: Query<(), With<FlashMessage>>,
     mut timeout: Local<u32>,
+    mut last_tap_check: Local<Option<Instant>>,
 ) {
     let Some((ref mut platform, incoming_events)) = platform.zip(incoming_events) else {
         // No platform interface or incoming event pipe - probably executing in a unit test.
@@ -557,6 +560,7 @@ pub(super) fn pump_events(
     platform.pump_cocoa_event_loop(f64::from(*timeout) / 1000.0);
     let mut received_events = Vec::new();
     let mut pending_mouse = None;
+    let mut woke = false;
     loop {
         // Repeatedly drain the events until timeout.
         match incoming_events.recv_timeout(Duration::from_millis(1)) {
@@ -565,6 +569,7 @@ pub(super) fn pump_events(
                 break;
             }
             Ok(event) => {
+                woke |= matches!(event, Event::SystemWoke { .. });
                 if matches!(event, Event::MouseMoved { .. }) {
                     pending_mouse = Some(event);
                 } else {
@@ -591,6 +596,18 @@ pub(super) fn pump_events(
                 *timeout = timeout.min(timeout_limit) + LOOP_TIMEOUT_STEP;
                 break;
             }
+        }
+    }
+
+    // macOS can invalidate the event tap while the machine sleeps without ever
+    // notifying the callback, which kills every keybinding, click and swipe
+    // while the socket and the layout engine carry on as normal. Waking is the
+    // usual trigger, so sweep on a slow timer too for the deaths without one.
+    if woke || last_tap_check.is_none_or(|last| last.elapsed() >= TAP_HEALTH_CHECK_INTERVAL) {
+        *last_tap_check = Some(Instant::now());
+        match platform.ensure_input_tap_alive() {
+            TapHealth::Healthy => {}
+            health => warn!("input tap not healthy (woke={woke}), recovery: {health:?}"),
         }
     }
 }
