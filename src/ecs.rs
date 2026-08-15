@@ -117,6 +117,7 @@ pub fn register_systems(app: &mut bevy::app::App) {
             systems::add_launched_process,
             systems::add_launched_application,
             systems::fresh_marker_cleanup,
+            systems::retry_unready_process.before(systems::timeout_ticker),
             systems::timeout_ticker,
             systems::retry_front_switch,
             systems::update_low_power_state
@@ -304,6 +305,14 @@ pub struct PreviousManagedStrip {
 /// Wrapper component for a `ProcessApi` trait object, enabling dynamic dispatch for process-related operations within Bevy.
 #[derive(Component, Deref, DerefMut)]
 pub struct BProcess(pub Box<dyn ProcessApi>);
+
+/// A self-updating app relaunches mid-session and can need far longer than one
+/// readiness window to become accessible. Without retries its process entity is
+/// despawned on first expiry and the app stays unmanaged until paneru restarts.
+#[derive(Component, Default)]
+pub struct ReadyRetry {
+    pub attempts: u32,
+}
 
 /// Component to manage a timeout, often used for delaying actions or retries.
 #[derive(Component)]

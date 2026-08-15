@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 use tracing::{Level, debug, error, info, instrument, trace, warn};
 
 use super::{
-    ActiveDisplayMarker, BProcess, ExistingMarker, FreshMarker, RepositionMarker, ResizeMarker,
-    RetryFrontSwitch, SpawnWindowTrigger, Timeout, VerifyWindowPosition,
+    ActiveDisplayMarker, BProcess, ExistingMarker, FreshMarker, ReadyRetry, RepositionMarker,
+    ResizeMarker, RetryFrontSwitch, SpawnWindowTrigger, Timeout, VerifyWindowPosition,
 };
 
 use crate::config::{Config, decorations::BorderRadiusOption};
@@ -296,8 +296,44 @@ pub(super) fn add_launched_process(
             );
             commands.spawn((app, FreshMarker, timeout, ChildOf(entity)));
         } else {
-            debug!("failed to register some observers {}", process.name());
+            warn!(
+                "failed to register some observers for '{}', it will stay unmanaged",
+                process.name()
+            );
         }
+    }
+}
+
+/// Grants a slow-starting process further readiness windows instead of letting
+/// `timeout_ticker` despawn it on the first expiry.
+///
+/// Must run before `timeout_ticker`, which despawns any entity whose timer has
+/// finished. A despawned process is never announced again, so the app stays
+/// unmanaged for the rest of the session.
+#[allow(clippy::needless_pass_by_value)]
+pub(super) fn retry_unready_process(
+    unready: Populated<(&mut Timeout, &mut ReadyRetry, &BProcess), With<FreshMarker>>,
+) {
+    const MAX_READY_RETRIES: u32 = 11;
+
+    for (mut timeout, mut retry, process) in unready {
+        if !timeout.timer.is_finished() {
+            continue;
+        }
+        if retry.attempts >= MAX_READY_RETRIES {
+            warn!(
+                "'{}' never became ready, giving up — it will stay unmanaged until restart",
+                process.name()
+            );
+            continue;
+        }
+        retry.attempts += 1;
+        warn!(
+            "'{}' not ready yet, retrying ({}/{MAX_READY_RETRIES})",
+            process.name(),
+            retry.attempts
+        );
+        timeout.timer.reset();
     }
 }
 

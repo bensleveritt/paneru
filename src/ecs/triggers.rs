@@ -15,8 +15,8 @@ use tracing::{Level, debug, error, info, instrument, trace, warn};
 
 use super::{
     ActiveDisplayMarker, BProcess, FocusedMarker, FreshMarker, MissionControlActive,
-    PreviousManagedStrip, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent, SystemTheme,
-    Timeout, Unmanaged,
+    PreviousManagedStrip, ReadyRetry, RetryFrontSwitch, SpawnWindowTrigger, StrayFocusEvent,
+    SystemTheme, Timeout, Unmanaged,
 };
 use crate::config::Config;
 use crate::ecs::focus::FocusHistory;
@@ -391,13 +391,10 @@ pub(super) fn application_event_trigger(
         const PROCESS_READY_TIMEOUT_SEC: u64 = 5;
         let timeout = Timeout::new(
             Duration::from_secs(PROCESS_READY_TIMEOUT_SEC),
-            Some(format!(
-                "Process '{}' did not become ready in {PROCESS_READY_TIMEOUT_SEC}s.",
-                process.name()
-            )),
+            None,
             commands,
         );
-        commands.spawn((FreshMarker, timeout, process));
+        commands.spawn((FreshMarker, timeout, ReadyRetry::default(), process));
     }
 
     let find_process = |psn| {
